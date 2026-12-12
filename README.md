@@ -26,7 +26,7 @@ Run from the repo root.
 **Windows**
 
 ```powershell
-./setup.ps1
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
 **macOS / Linux**
@@ -70,7 +70,7 @@ documentation and **DeepWiki** for questions about public GitHub repositories.
 **Windows**
 
 ```powershell
-./setup-mcp.ps1
+powershell -ExecutionPolicy Bypass -File .\setup-mcp.ps1
 ```
 
 **macOS / Linux**

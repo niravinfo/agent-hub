@@ -14,7 +14,7 @@ The optional Playwright server is covered below.
 **Windows**
 
 ```powershell
-./setup-mcp.ps1
+powershell -ExecutionPolicy Bypass -File .\setup-mcp.ps1
 ```
 
 **macOS / Linux**
