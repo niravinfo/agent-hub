@@ -9,7 +9,7 @@ description: Use when starting feature work that needs isolation from current wo
 
 Ensure work happens in an isolated workspace. Prefer your platform's native worktree tools. Fall back to manual git worktrees only when no native tool is available.
 
-**Core principle:** Detect existing isolation first. The user decides whether a new worktree is created at all. Then use native tools. Then fall back to git. Never fight the harness.
+**Core principle:** Detect existing isolation first.The user decides whether to create a new worktree or use the current worktree. Then use native tools. Then fall back to git. Never fight the harness.
 
 **Announce at start:** "I'm using the using-git-worktrees skill to set up an isolated workspace."
 
@@ -34,7 +34,7 @@ Keep the printed `START_HEAD` (`<START_HEAD>`) visible in case a native tool cre
 git rev-parse --show-superproject-working-tree 2>/dev/null
 ```
 
-**If `GIT_DIR != GIT_COMMON` (and not a submodule):** You are already in a linked worktree. Report it, then ask the user: keep working here, or create a new worktree? Reuse preserves running processes, caches, and uncommitted work — but the choice is the user's. A preference already in your instructions skips the question. Reuse → skip to Step 2 (Project Setup).
+**If `GIT_DIR != GIT_COMMON` (and not a submodule):** You are already in a linked worktree. Skip to Step 2 (Project Setup). Do NOT create another worktree.
 
 Report with branch state:
 - On a branch: "Already in isolated workspace at `<path>` on branch `<name>`."
@@ -42,11 +42,11 @@ Report with branch state:
 
 **If `GIT_DIR == GIT_COMMON` (or in a submodule):** You are in a normal repo checkout.
 
-Ask the user — unless a preference is already in your instructions:
+Has the user already indicated their worktree preference in your instructions? If not, ask for consent before creating a worktree:
 
-> "Create a new worktree, or work in the current directory? A worktree keeps this task off your current branch."
+> "Would you like me to set up an isolated worktree? It protects your current branch from changes."
 
-If the user declines, work in place and skip to Step 2.
+Honor any existing declared preference without asking. If the user declines consent, work in place and skip to Step 2.
 
 ## Step 1: Create Isolated Workspace
 
@@ -82,46 +82,33 @@ Only proceed to Step 1b if you have no native worktree tool available.
 
 #### Location Selection
 
-Worktrees live outside the repo, grouped in a sibling `<repo-name>.worktrees/` folder — the main checkout keeps `.git`. Follow this order:
+Worktrees **always** live outside the repository, in a sibling directory next to the main checkout:
 
-1. **Check your instructions for a declared worktree directory preference.** If the user has already specified one, use it without asking.
-
-2. **Parent folder available?** Use it (also works from inside a linked worktree):
-   ```bash
-   MAIN_ROOT=$(cd "$(dirname "$(git rev-parse --git-common-dir)")" && pwd -P)
-   WORKTREES_DIR="$(dirname "$MAIN_ROOT")/$(basename "$MAIN_ROOT").worktrees"
-   mkdir -p "$WORKTREES_DIR"
-   ```
-
-3. **No usable parent folder** (repo at filesystem root, unwritable parent, sandbox denial): ask the user where to keep this repo's worktrees. Offer a temp directory as a fallback.
-
-#### Safety Verification (project-local directories only)
-
-Skip this check if the selected directory is outside the repository (the sibling `<repo>.worktrees/` above qualifies — `git check-ignore` exits 128 outside the repository).
-
-**If your instructions declare a project-local worktree directory, MUST verify that directory is ignored before creating the worktree** (substitute the declared directory, e.g. `.worktrees`):
-
-```bash
-git check-ignore -q "<project-local-worktree-dir>/"
+```
+<parent-of-main-repo>/<repo-name>.worktrees/<branch-name>
 ```
 
-**If NOT ignored (exit 1):** Add to `.gitignore`, commit the change, then proceed.
+Never create or use a project-local `.worktrees/` or `worktrees/` folder inside the repo — even if one already exists there, ignore it and leave it alone.
 
-**Why critical:** Prevents accidentally committing worktree contents to repository.
+Derive the main repo root from the common dir captured in Step 0 (works from the main checkout, a linked worktree, or any subdirectory; a submodule uses its own top level instead):
 
-#### Branch Setup
+```bash
+SUPER=$(git rev-parse --show-superproject-working-tree 2>/dev/null)
+if [ -n "$SUPER" ]; then
+  MAIN_ROOT=$(git rev-parse --show-toplevel)
+else
+  MAIN_ROOT=$(dirname "$GIT_COMMON")
+fi
+WORKTREES_DIR="$(dirname "$MAIN_ROOT")/$(basename "$MAIN_ROOT").worktrees"
+mkdir -p "$WORKTREES_DIR"
+```
 
-Ask the user (skip anything already answered in their instructions):
-
-1. **Which branch should the worktree use?**
-   - The current branch — fails if it is checked out in another worktree.
-   - A new branch. If new: **from which branch?**
-     - Default: the current branch.
-     - If the current branch may be stale, offer `origin/<base>` instead (`git fetch`, then `git status -sb`). Forking from an outdated branch bakes old code in.
+If the sibling directory cannot be created, stop and tell the user where creation failed — never fall back to a folder inside the repo.
 
 #### Create the Worktree
 
 ```bash
+# Always the sibling <repo>.worktrees/ directory (see Location Selection)
 worktree_path="$WORKTREES_DIR/$BRANCH_NAME"
 
 git worktree add "$worktree_path" "$BRANCH_NAME"              # existing branch
@@ -176,12 +163,11 @@ Ready to implement <feature-name>
 
 | Situation | Action |
 |-----------|--------|
-| Already in linked worktree | Ask: reuse it or create new (Step 0) |
+| Already in linked worktree | Skip creation (Step 0) |
 | In a submodule | Treat as normal repo (Step 0 guard) |
 | Native worktree tool available | Use it (Step 1a) |
 | No native tool | Git worktree fallback (Step 1b) |
-| Parent folder available | `<repo>.worktrees/` in it (`mkdir -p`) |
-| No parent folder | Ask user where; temp dir as fallback |
+| Worktree location | Always sibling `<repo>.worktrees/` in the main repo's parent folder |
 | Permission error on create | Sandbox fallback, work in place |
 | Tests fail during baseline | Report failures + ask |
 | No package.json/Cargo.toml | Skip dependency install |
@@ -194,5 +180,5 @@ Ready to implement <feature-name>
 | "I'm obviously not in a worktree — no need to check" | Run Step 0. Harness-created isolation and submodules both fool eyeballing; the detection commands settle it. |
 | "`git worktree add` is quicker than hunting for a native tool" | A native tool (e.g. `EnterWorktree`) owns placement, branching, and cleanup. Bypassing it is the #1 mistake — it creates phantom state your harness can't see or manage. |
 | "A worktree can live inside the repo root" | Worktrees go in `<repo>.worktrees/` next to the repo — outside version control, no `.gitignore` games. |
-| "Any directory name works" | Explicit instructions first, then `<repo>.worktrees/` in the repo's parent folder. |
+| "Any directory name works" | Always the sibling `<repo>.worktrees/` in the main repo's parent folder — never a local `.worktrees/` or `worktrees/` inside the repo, even if one already exists. |
 | "The workspace is fresh — baseline tests can wait" | A dirty baseline makes every later failure ambiguous. Run the tests now; proceeding past failures is your human partner's call. |
