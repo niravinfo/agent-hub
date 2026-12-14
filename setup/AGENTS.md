@@ -70,37 +70,11 @@ User instructions (CLAUDE.md, AGENTS.md, GEMINI.md, etc, direct requests) take p
 | React/Next.js performance work (re-renders, waterfalls, bundle size, server-side) | `react-performance` |
 | Writing ClickHouse schemas or queries, or a slow analytical query | `clickhouse-io` |
 
-## Loading skills
+<!-- agent-hub:fragment:loading-skills -->
 
-- OpenCode: call the `skill` tool with the skill ID, or mention `@<skill-id>`.
-- VS Code Copilot: skills load automatically by description, or type `/<skill-id>` in chat.
-- If the skill ID is not discoverable, read the file directly: `.agents/skills/<skill-id>/SKILL.md` in a local-scope project, or `~/.agents/skills/<skill-id>/SKILL.md` for the user-level library.
+<!-- agent-hub:fragment:tool-mapping -->
 
-## Tool mapping (OpenCode)
-
-When a skill references a tool, substitute the OpenCode equivalent:
-
-- Create or update todos → `todowrite` when available (`experimental.todo`); otherwise track the plan in a markdown file (or the harness's plan facility) instead.
-- `Subagent (general-purpose):` → `subagent` tool, `agent: "general"` (`description`, `prompt`; pass `sessionID` to continue a previous subagent).
-- Invoke a skill → OpenCode's native `skill` tool. Skill ids are bare names, so drop the `superpowers:` prefix skills use when they name each other (`superpowers:brainstorming` → `skill` with `id: "brainstorming"`).
-- Read files → `read`.
-- Create, edit, or delete files → use `patch` with `patchText` when available; otherwise use `write` to create or overwrite files, `edit` for targeted changes, and `shell` for deletion.
-- Run shell commands → `shell` (`command`, `workdir`, `timeout`, `background`).
-- Search files → `grep`, `glob`.
-- Fetch a URL → `webfetch`.
-- Search the web → `websearch`.
-
-Use OpenCode's native `skill` tool to list and load skills.
-
-## Subagents
-
-<SUBAGENT-STOP>
-If you were dispatched as a subagent to execute a task the parent already
-scoped and authorized, execute that task. Never restart controller workflows
-(brainstorming, plan approval) — the parent has already approved the work.
-Implementation skills (`test-driven-development`, `systematic-debugging`,
-`verification-before-completion`) still apply in full.
-</SUBAGENT-STOP>
+<!-- agent-hub:fragment:subagents -->
 
 ## Agents
 

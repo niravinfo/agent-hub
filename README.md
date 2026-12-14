@@ -52,15 +52,23 @@ Restart any running agent session afterwards.
 | Item | Global | Local |
 | --- | --- | --- |
 | Skills | `~/.agents/skills/` | `<project>/.agents/skills/` |
-| Rules | `~/.config/opencode/AGENTS.md` and `~/.copilot/copilot-instructions.md` | `<project>/AGENTS.md` |
+| Rules | `~/.config/opencode/AGENTS.md` and `~/.copilot/copilot-instructions.md` | `<project>/AGENTS.md` (OpenCode rendering) |
 | OpenCode agents | `~/.config/opencode/agents/` | `<project>/.opencode/agents/` |
 | Copilot agents | `~/.copilot/agents/` | `<project>/.github/agents/` |
 
 The rules files tell agents which skill to load for a task and how to use the
 subagents. They are installed by default because skills are discovered either
 way, but are not reliably used without them. If a rules or agent file already
-exists and differs from the template, the installer leaves it untouched and
+exists and differs from the rendered rules, the installer leaves it untouched and
 prints a warning.
+
+Rules files are rendered per harness from the shared `setup/AGENTS.md` core
+plus `setup/fragments/<harness>/` sections, so each harness sees only its own
+tool and skill-invocation vocabulary. Files installed by earlier
+verbatim-copy versions carry no managed marker; on the first re-run after
+upgrading they are left untouched with a warning (back them up or remove
+them to replace). The Copilot rules file is the Agent Host personal
+instructions file; the VS Code Local agent uses profile storage instead.
 
 ## MCP servers
 
@@ -128,7 +136,8 @@ apply immediately.
 | `skills/` | Skill sources, one folder per skill |
 | `agents/` | Subagent sources |
 | `mcp/` | MCP setup guide and config templates |
-| `setup/AGENTS.md` | Rules template copied into each harness |
+| `setup/AGENTS.md` | Shared-core rules template; per-harness sections are assembled from `setup/fragments/` at install |
+| `setup/fragments/` | Per-harness rules sections (`opencode/`, `copilot/`) rendered into the rules files at install |
 | `lib/` | Installer menu and prompt helpers |
 | `tests/` | Installer and prompt tests |
 
