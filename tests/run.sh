@@ -257,6 +257,131 @@ test_mcp_installer_writes_opencode_v2() {
     assert_contains "install output reports context7" "$out" "context7"
 }
 
+# The rules template has per-harness fragments: the OpenCode destination must
+# get the OpenCode sections, the Copilot destination the Copilot sections,
+# never a verbatim copy of one template to both. Run the non-interactive
+# installer against throwaway HOMEs and inspect the written files.
+test_rules_render_per_harness() {
+    local home="$TMP_ROOT/home-rules" home2="$TMP_ROOT/home-rules2" home3="$TMP_ROOT/home-rules3" project="$TMP_ROOT/project-rules" out oc cp marker frag
+    marker='<!-- agent-hub:managed -->'
+    frag="$REPO_ROOT/setup/fragments/opencode/tool-mapping.md"
+    mkdir -p "$home" "$home2" "$home3" "$project"
+    if ! out="$( cd "$project" && HOME="$home" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"; then
+        _fail "setup.sh failed: $(snippet "$out")"
+        return 1
+    fi
+    oc="$home/.config/opencode/AGENTS.md"
+    cp="$home/.copilot/copilot-instructions.md"
+    [[ -f "$oc" ]] || _fail "opencode rules file not written: $(snippet "$out")"
+    [[ -f "$cp" ]] || _fail "copilot rules file not written: $(snippet "$out")"
+    if [[ -f "$oc" && -f "$cp" ]]; then
+        grep -qF 'patchText' "$oc" || _fail 'opencode rules missing patchText mapping'
+        grep -qF 'sessionID' "$oc" || _fail 'opencode rules missing sessionID continuation'
+        grep -qF '## Tool mapping (Copilot)' "$cp" || _fail 'copilot rules missing Copilot tool mapping'
+        grep -qF 'are not Copilot tool names' "$cp" || _fail 'copilot rules missing non-alias note'
+        grep -qF '/<skill-id>' "$cp" || _fail 'copilot rules missing slash-command skills'
+        if grep -qF 'patchText' "$cp"; then _fail 'copilot rules contain patchText (opencode fragment leaked)'; fi
+        if grep -qF '`sessionID` to continue' "$cp"; then _fail 'copilot rules contain sessionID continuation (opencode fragment leaked)'; fi
+    if grep -qF 'are not Copilot tool names' "$oc"; then _fail 'opencode rules contain copilot mapping line (copilot fragment leaked)'; fi
+    grep -q $'\xe2\x86\x92' "$oc" || _fail 'opencode rules lost the UTF-8 arrow character'
+        if grep -qF 'agent-hub:fragment:' "$oc" "$cp"; then _fail 'rendered rules still contain a fragment placeholder'; fi
+        if grep -q $'\r' "$oc" "$cp"; then _fail 'rendered rules contain CR bytes (want LF only)'; fi
+        grep -qF '## Red Flags' "$oc" || _fail 'shared core missing from opencode rules'
+        grep -qF '## Red Flags' "$cp" || _fail 'shared core missing from copilot rules'
+        grep -qF '## Skill catalog' "$cp" || _fail 'shared catalog missing from copilot rules'
+        [[ "$(tail -n 1 "$oc")" == "$marker" ]] || _fail "opencode rules last line is not the managed marker: [$(tail -n 1 "$oc")]"
+        [[ "$(tail -n 1 "$cp")" == "$marker" ]] || _fail "copilot rules last line is not the managed marker: [$(tail -n 1 "$cp")]"
+    fi
+    # Refresh is idempotent, then clean removes our rendered files.
+    if ! out="$( cd "$project" && HOME="$home" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"; then
+        _fail "setup.sh refresh failed: $(snippet "$out")"
+    elif [[ -f "$oc" ]]; then
+        grep -qF 'patchText' "$oc" || _fail 'refreshed opencode rules lost patchText mapping'
+    fi
+    if ! out="$( cd "$project" && HOME="$home" bash "$REPO_ROOT/setup.sh" --yes --clean 2>&1 )"; then
+        _fail "setup.sh clean failed: $(snippet "$out")"
+    fi
+    [[ ! -e "$oc" ]] || _fail 'clean did not remove rendered opencode rules'
+    [[ ! -e "$cp" ]] || _fail 'clean did not remove rendered copilot rules'
+
+    # Ownership: a user's own unmarked file is preserved by install and clean.
+    mkdir -p "$home2/.copilot"
+    printf 'my own rules\n' > "$home2/.copilot/copilot-instructions.md"
+    out="$( cd "$project" && HOME="$home2" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"
+    grep -qF 'my own rules' "$home2/.copilot/copilot-instructions.md" || _fail 'unmarked copilot file not preserved on install'
+    out="$( cd "$project" && HOME="$home2" bash "$REPO_ROOT/setup.sh" --yes --clean 2>&1 )"
+    [[ -f "$home2/.copilot/copilot-instructions.md" ]] || _fail 'clean removed an unmarked user copilot file'
+
+    # Byte preservation: an unmarked user file (CRLF, no trailing newline)
+    # is byte-identical after install and clean.
+    mkdir -p "$home2/.copilot"
+    printf 'my own rules\r\nsecond line' > "$home2/.copilot/copilot-instructions.md"
+    cp "$home2/.copilot/copilot-instructions.md" "$home2/expected.bin"
+    out="$( cd "$project" && HOME="$home2" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"
+    cmp -s "$home2/.copilot/copilot-instructions.md" "$home2/expected.bin" || _fail 'install changed an unmarked user copilot file bytes'
+    out="$( cd "$project" && HOME="$home2" bash "$REPO_ROOT/setup.sh" --yes --clean 2>&1 )"
+    cmp -s "$home2/.copilot/copilot-instructions.md" "$home2/expected.bin" || _fail 'clean changed an unmarked user copilot file bytes'
+
+    # CRLF fragment sources still render LF-only output.
+    frag_cp="$REPO_ROOT/setup/fragments/copilot/tool-mapping.md"
+    cp "$frag_cp" "$frag_cp.orig-test"
+    awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$frag_cp.orig-test" > "$frag_cp.cr-test" && mv "$frag_cp.cr-test" "$frag_cp"
+    mkdir -p "$TMP_ROOT/home-rules4"
+    if out="$( cd "$project" && HOME="$TMP_ROOT/home-rules4" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"; then
+        if grep -q $'\r' "$TMP_ROOT/home-rules4/.copilot/copilot-instructions.md"; then _fail 'CRLF fragment produced CR bytes in copilot rules'; fi
+        grep -qF '## Tool mapping (Copilot)' "$TMP_ROOT/home-rules4/.copilot/copilot-instructions.md" || _fail 'CRLF fragment lost copilot mapping'
+    else
+        _fail "CRLF fragment run failed: $(snippet "$out")"
+    fi
+    mv "$frag_cp.orig-test" "$frag_cp"
+
+    # An empty fragment is an error, not a sectionless rules file.
+    frag_oc="$REPO_ROOT/setup/fragments/opencode/loading-skills.md"
+    cp "$frag_oc" "$frag_oc.orig-test"
+    : > "$frag_oc"
+    mkdir -p "$TMP_ROOT/home-rules5"
+    if out="$( cd "$project" && HOME="$TMP_ROOT/home-rules5" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"; then
+        _fail 'installer succeeded with an empty fragment (want fail-closed)'
+    fi
+    [[ ! -e "$TMP_ROOT/home-rules5/.config/opencode/AGENTS.md" ]] || _fail 'installer wrote opencode rules despite empty fragment'
+    mv "$frag_oc.orig-test" "$frag_oc"
+
+    # Local scope renders the OpenCode variant into the project AGENTS.md
+    # (run a copied minimal tree so the repo itself is not the target).
+    local copy_root="$TMP_ROOT/copy-rules"
+    mkdir -p "$copy_root/skills/brainstorming" "$copy_root/agents"
+    cp -R "$REPO_ROOT/lib" "$REPO_ROOT/setup" "$copy_root/"
+    cp "$REPO_ROOT/setup.sh" "$copy_root/setup.sh"
+    cp "$REPO_ROOT/skills/brainstorming/SKILL.md" "$copy_root/skills/brainstorming/"
+    cp "$REPO_ROOT"/agents/*.md "$copy_root/agents/"
+    if ! out="$( cd "$copy_root" && HOME="$home" bash "$copy_root/setup.sh" --scope local --yes 2>&1 )"; then
+        _fail "local scope install failed: $(snippet "$out")"
+    fi
+    if [[ ! -f "$copy_root/AGENTS.md" ]]; then
+        _fail "local scope did not write project AGENTS.md: $(snippet "$out")"
+    else
+        grep -qF 'patchText' "$copy_root/AGENTS.md" || _fail 'local project rules are not the opencode rendering'
+        if grep -qF 'agent-hub:fragment:' "$copy_root/AGENTS.md"; then _fail 'local project rules still contain a fragment placeholder'; fi
+        [[ "$(tail -n 1 "$copy_root/AGENTS.md")" == "$marker" ]] || _fail 'local project rules last line is not the managed marker'
+    fi
+    out="$( cd "$copy_root" && HOME="$home" bash "$copy_root/setup.sh" --scope local --yes --clean 2>&1 )"
+    [[ ! -e "$copy_root/AGENTS.md" ]] || _fail 'local clean did not remove rendered project AGENTS.md'
+    printf 'my own project rules\n' > "$copy_root/AGENTS.md"
+    cp "$copy_root/AGENTS.md" "$copy_root/expected.bin"
+    out="$( cd "$copy_root" && HOME="$home" bash "$copy_root/setup.sh" --scope local --yes 2>&1 )"
+    cmp -s "$copy_root/AGENTS.md" "$copy_root/expected.bin" || _fail 'local install changed an unmarked project AGENTS.md'
+    # Fail closed: a missing fragment errors and writes nothing.
+    if [[ -f "$frag" ]]; then
+        mv "$frag" "$frag.bak-test"
+        if out="$( cd "$project" && HOME="$home3" bash "$REPO_ROOT/setup.sh" --yes 2>&1 )"; then
+            _fail 'installer succeeded with a missing fragment (want fail-closed)'
+        fi
+        [[ ! -e "$home3/.config/opencode/AGENTS.md" ]] || _fail 'installer wrote opencode rules despite missing fragment'
+        mv "$frag.bak-test" "$frag"
+    else
+        _fail "opencode tool-mapping fragment missing: $frag"
+    fi
+}
 main() {
     local names name run=0
     names="$(declare -F | sed -n 's/.*[[:space:]]\(test_[A-Za-z0-9_]*\)$/\1/p' | LC_ALL=C sort)"

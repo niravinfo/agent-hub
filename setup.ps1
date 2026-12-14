@@ -29,7 +29,7 @@
 
 .PARAMETER Scope
     global (default) - ~/.agents/skills, all projects for this user
-    local            - .agents/skills plus an AGENTS.md copy inside one
+    local            - .agents/skills plus a rendered AGENTS.md copy inside one
                        project folder (you are asked for the path; this repo
                        is the default). User-level rules files are skipped.
 
@@ -49,8 +49,9 @@
     Answer every menu question with its default (both harnesses, copy,
     global scope). For automation and CI. Alias: -NonInteractive.
 
-    Rules files are copies of setup/AGENTS.md. A file that differs from the
-    template is left alone (unless it carries the managed marker); -Clean
+    Rules files are rendered per harness from setup/AGENTS.md plus
+    setup/fragments/<harness>/. A file that differs from the rendered
+    rules is left alone (unless it carries the managed marker); -Clean
     removes only our copies.
 
 .EXAMPLE
@@ -197,6 +198,7 @@ if (-not $quiet) {
 
 $TargetDir = Get-TargetDir
 $TemplateAgents = Join-Path $RepoRoot 'setup\AGENTS.md'
+$FragmentsDir = Join-Path $RepoRoot 'setup\fragments'
 
 function Test-IsLink {
     param([string]$Path)
@@ -312,19 +314,58 @@ else {
 #   Copilot   ~/.copilot/copilot-instructions.md    (Agent Host personal, every repository;
 #                                                    VS Code Local agent uses profile storage instead)
 #
-# Both files are installed by default. Each is a copy of setup/AGENTS.md (the
-# same template local scope installs at a project root), so the full skill
-# discipline - catalog, tool mapping, agents table, precedence - is always on.
+# Both files are installed by default. Each is rendered per harness from
+# setup/AGENTS.md (shared core + fragment placeholders) plus that harness's
+# setup/fragments/<harness>/ sections (the same rendering local scope
+# installs at a project root), so the full skill discipline - catalog, tool
+# mapping, agents table, precedence - is always on, in that harness's own
+# tool vocabulary.
 # Ownership for refresh/-Clean: a file is ours when it still matches the
-# template, or when it carries the managed marker (the marker covers files
-# written by earlier versions of this script). An existing file that differs
-# and has no marker is never overwritten. Plain Markdown, no frontmatter
-# required for these always-on files (frontmatter is only for *.instructions.md).
+# rendered rules for its harness, or when it carries the managed marker
+# (the marker covers files written by earlier versions of this script). An
+# existing file that differs and has no marker is never overwritten. Plain
+# Markdown, no frontmatter required for these always-on files (frontmatter
+# is only for *.instructions.md).
 
 $Marker = '<!-- agent-hub:managed -->'
 
+# Assemble one harness's rules file: the shared-core template with each
+# <!-- agent-hub:fragment:<name> --> placeholder line replaced by that
+# harness's fragment (<name>.md, complete section incl. heading). Throws on a
+# missing fragment or a leftover placeholder, so a destination is never
+# written half-rendered. LF-only output (agents writers' precedent) so the
+# PowerShell and sh renderings are byte-identical.
+function Get-RenderedRules {
+    param([string]$Harness)
+    if (-not (Test-Path -LiteralPath $TemplateAgents)) {
+        throw "rules template not found: $TemplateAgents"
+    }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($line in @(Get-Content -LiteralPath $TemplateAgents -Encoding UTF8)) {
+        if ($line -match '^<!-- agent-hub:fragment:([a-z-]+) -->\s*$') {
+            $frag = Join-Path (Join-Path $FragmentsDir $Harness) "$($Matches[1]).md"
+            if (-not (Test-Path -LiteralPath $frag)) {
+                throw "rules fragment not found: $frag"
+            }
+            $fragLines = @(Get-Content -LiteralPath $frag -Encoding UTF8)
+            $end = $fragLines.Count
+            while ($end -gt 0 -and $fragLines[$end - 1] -match '^\s*$') { $end-- }
+            if ($end -eq 0) { throw "rules fragment is empty: $frag" }
+            for ($i = 0; $i -lt $end; $i++) { [void]$out.Add($fragLines[$i]) }
+        }
+        else {
+            [void]$out.Add($line)
+        }
+    }
+    if (@($out | Where-Object { $_ -match 'agent-hub:fragment:' }).Count -gt 0) {
+        throw "unresolved fragment placeholder in rendered $Harness rules"
+    }
+    [void]$out.Add($Marker)
+    return (($out -join "`n") + "`n")
+}
+
 function Install-RulesTarget {
-    param([string]$Path)
+    param([string]$Path, [string]$Harness)
     if (-not (Test-Path -LiteralPath $TemplateAgents)) {
         Write-Warning "skipped $Path - template not found: $TemplateAgents"
         return
@@ -333,73 +374,79 @@ function Install-RulesTarget {
     if (-not (Test-Path -LiteralPath $parent)) {
         New-Item -ItemType Directory -Path $parent -Force | Out-Null
     }
+    $want = Get-RenderedRules $Harness
     if (Test-Path -LiteralPath $Path) {
-        $existing = Get-Content -LiteralPath $Path -Raw
-        $want = Get-Content -LiteralPath $TemplateAgents -Raw
+        $existing = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
         if ($existing -cne $want -and $existing -notlike "*$Marker*") {
             Write-Warning "skipped $Path - exists and was not created by this script (back it up and remove it first to replace it)"
             return
         }
-        Copy-Item -LiteralPath $TemplateAgents -Destination $Path -Force
+        [System.IO.File]::WriteAllText($Path, $want)
         Write-Host "  installed $Path"
         return
     }
-    Copy-Item -LiteralPath $TemplateAgents -Destination $Path -Force
+    [System.IO.File]::WriteAllText($Path, $want)
     Write-Host "  installed $Path"
 }
 
 function Remove-RulesTarget {
-    param([string]$Path)
+    param([string]$Path, [string]$Harness)
     if (-not (Test-Path -LiteralPath $Path)) { return }
-    $existing = Get-Content -LiteralPath $Path -Raw
-    $isTemplateCopy = $false
-    if (Test-Path -LiteralPath $TemplateAgents) {
-        $isTemplateCopy = $existing -ceq (Get-Content -LiteralPath $TemplateAgents -Raw)
-    }
-    if ($isTemplateCopy -or $existing -like "*$Marker*") {
+    $existing = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    if ($existing -like "*$Marker*") {
         Remove-Item -LiteralPath $Path -Force
         Write-Host "  removed  $Path"
         return
     }
-    Write-Warning "kept $Path - differs from the template"
+    $isRenderedCopy = $false
+    if (Test-Path -LiteralPath $TemplateAgents) {
+        $isRenderedCopy = $existing -ceq (Get-RenderedRules $Harness)
+    }
+    if ($isRenderedCopy -or $existing -like "*$Marker*") {
+        Remove-Item -LiteralPath $Path -Force
+        Write-Host "  removed  $Path"
+        return
+    }
+    Write-Warning "kept $Path - differs from the rendered rules"
 }
 
 function Install-ProjectAgents {
-    param([string]$Target, [string]$Template)
+    param([string]$Target)
     $dst = Join-Path $Target 'AGENTS.md'
-    if (-not (Test-Path -LiteralPath $Template)) {
-        Write-Warning "template not found: $Template - skipping project AGENTS.md"
+    if (-not (Test-Path -LiteralPath $TemplateAgents)) {
+        Write-Warning "template not found: $TemplateAgents - skipping project AGENTS.md"
         return
     }
+    # Phase 1 (design doc): the project file is the OpenCode rendering.
+    $want = Get-RenderedRules 'opencode'
     if (Test-Path -LiteralPath $dst) {
-        $have = Get-Content -LiteralPath $dst -Raw
-        $want = Get-Content -LiteralPath $Template -Raw
+        $have = Get-Content -LiteralPath $dst -Raw -Encoding UTF8
         if ($have -ceq $want) {
-            Copy-Item -LiteralPath $Template -Destination $dst -Force
+            [System.IO.File]::WriteAllText($dst, $want)
             Write-Host "  refreshed $dst"
         }
         else {
-            Write-Warning "skipped $dst - exists and differs from the template (merge by hand if you want the template version)"
+            Write-Warning "skipped $dst - exists and differs from the rendered rules (merge by hand if you want the template version)"
         }
         return
     }
-    Copy-Item -LiteralPath $Template -Destination $dst -Force
+    [System.IO.File]::WriteAllText($dst, $want)
     Write-Host "  installed $dst"
 }
 
 function Remove-ProjectAgents {
-    param([string]$Target, [string]$Template)
+    param([string]$Target)
     $dst = Join-Path $Target 'AGENTS.md'
     if (-not (Test-Path -LiteralPath $dst)) { return }
-    if (-not (Test-Path -LiteralPath $Template)) { return }
-    $have = Get-Content -LiteralPath $dst -Raw
-    $want = Get-Content -LiteralPath $Template -Raw
+    if (-not (Test-Path -LiteralPath $TemplateAgents)) { return }
+    $have = Get-Content -LiteralPath $dst -Raw -Encoding UTF8
+    $want = Get-RenderedRules 'opencode'
     if ($have -ceq $want) {
         Remove-Item -LiteralPath $dst -Force
         Write-Host "  removed  $dst"
     }
     else {
-        Write-Warning "kept $dst - differs from the template"
+        Write-Warning "kept $dst - differs from the rendered rules"
     }
 }
 
@@ -407,8 +454,8 @@ function Remove-ProjectAgents {
 # so the Install/Remove-ProjectAgents calls must come after their definitions.
 # Same placement as setup.sh (define-before-use).
 if ($Scope -eq 'local') {
-    if ($Clean) { Remove-ProjectAgents -Target $LocalTarget -Template $TemplateAgents }
-    else { Install-ProjectAgents -Target $LocalTarget -Template $TemplateAgents }
+    if ($Clean) { Remove-ProjectAgents -Target $LocalTarget }
+    else { Install-ProjectAgents -Target $LocalTarget }
 }
 
 $installOpenCodeRules = (-not $skipOpenCodeRules) -and ($Scope -eq 'global')
@@ -424,11 +471,11 @@ if ($Clean) {
     }
     if ($installOpenCodeRules) {
         $target = Join-Path $HOME '.config/opencode/AGENTS.md'
-        Remove-RulesTarget $target
+        Remove-RulesTarget $target 'opencode'
     }
     if ($installCopilotRules) {
         $target = Join-Path $HOME '.copilot/copilot-instructions.md'
-        Remove-RulesTarget $target
+        Remove-RulesTarget $target 'copilot'
     }
 }
 else {
@@ -438,13 +485,17 @@ else {
     elseif ($Scope -ne 'global') {
         Write-Host "  $localScopeNote"
     }
+    # Render both chosen harnesses before writing either rules file, so a
+    # missing fragment cannot leave the pair half-installed.
+    if ($installOpenCodeRules) { $null = Get-RenderedRules 'opencode' }
+    if ($installCopilotRules) { $null = Get-RenderedRules 'copilot' }
     if ($installOpenCodeRules) {
         $target = Join-Path $HOME '.config/opencode/AGENTS.md'
-        Install-RulesTarget $target
+        Install-RulesTarget $target 'opencode'
     }
     if ($installCopilotRules) {
         $target = Join-Path $HOME '.copilot/copilot-instructions.md'
-        Install-RulesTarget $target
+        Install-RulesTarget $target 'copilot'
     }
 }
 
@@ -545,7 +596,7 @@ function Remove-ManagedAgentFile {
         Write-Warning "skipped $Path - exists but is not a managed agent file"
         return
     }
-    $existing = Get-Content -LiteralPath $Path -Raw
+    $existing = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
     if ($existing -notlike "*$Marker*") {
         Write-Warning "kept $Path - not created by this script"
         return
