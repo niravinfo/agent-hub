@@ -1,23 +1,54 @@
-# AGENTS.md
+<EXTREMELY_IMPORTANT>
 
-## Skill discipline — before ANY response or action
+<SUBAGENT-STOP>
+If you were dispatched as a subagent to execute a specific task, ignore this skill.
+</SUBAGENT-STOP>
 
 <EXTREMELY-IMPORTANT>
-If you think there is even a 1% chance a skill might apply to what you are
-doing, you ABSOLUTELY MUST load and follow that skill before responding.
+If you think there is even a 1% chance a skill might apply to what you are doing, you ABSOLUTELY MUST invoke the skill.
 
 IF A SKILL APPLIES TO YOUR TASK, YOU DO NOT HAVE A CHOICE. YOU MUST USE IT.
 
 This is not negotiable. You cannot rationalize your way out of this.
 </EXTREMELY-IMPORTANT>
 
-- Load relevant skills before any response or action — including before
-  clarifying questions, file reads, or commands.
-- Process skills set the approach; implementation skills execute it.
-- "Let's build X" → `brainstorming`, then planning skills.
-- "Fix this bug" → `systematic-debugging`, then domain skills.
-- Implementing a feature or bugfix → `test-driven-development`.
-- Announce the skill you load.
+## The Rule
+
+**Invoke relevant or requested skills BEFORE any response or action** — including clarifying questions, exploring the codebase, or checking files. If it turns out wrong for the situation, you don't have to use it.
+
+**Before entering plan mode:** if you haven't already brainstormed, invoke the brainstorming skill first.
+
+Then announce "Using [skill] to [purpose]" and follow the skill exactly. If it has a checklist, create a todo per item.
+
+## Skill Priority
+
+When multiple skills apply, process skills come first — they set the approach, then implementation skills (frontend-design, etc.) carry it out. Brainstorming and systematic-debugging are Superpowers' most common process skills, but the rule holds for any of them.
+
+- "Let's build X" → `brainstorming` first, then implementation skills.
+- "Fix this bug" → `systematic-debugging` first, then domain skills.
+
+## Red Flags
+
+These thoughts mean STOP—you're rationalizing:
+
+| Thought | Reality |
+|---------|---------|
+| "This is just a simple question" | Questions are tasks. Check for skills. |
+| "I need more context first" | Skill check comes BEFORE clarifying questions. |
+| "Let me explore the codebase first" | Skills tell you HOW to explore. Check first. |
+| "I can check git/files quickly" | Files lack conversation context. Check for skills. |
+| "Let me gather information first" | Skills tell you HOW to gather information. |
+| "This doesn't need a formal skill" | If a skill exists, use it. |
+| "I remember this skill" | Skills evolve. Read current version. |
+| "This doesn't count as a task" | Action = task. Check for skills. |
+| "The skill is overkill" | Simple things become complex. Use it. |
+| "I'll just do this one thing first" | Check BEFORE doing anything. |
+| "This feels productive" | Undisciplined action wastes time. Skills prevent this. |
+| "I know what that means" | Knowing the concept ≠ using the skill. Invoke it. |
+
+## User Instructions
+
+User instructions (CLAUDE.md, AGENTS.md, GEMINI.md, etc, direct requests) take precedence over skills, which in turn override default behavior. Only skip skill workflows or instructions when your human partner has explicitly told you to.
 
 ## Skill catalog
 
@@ -49,14 +80,17 @@ This is not negotiable. You cannot rationalize your way out of this.
 
 When a skill references a tool, substitute the OpenCode equivalent:
 
-- Todos → no todo tool exists; track the plan in a markdown file or the harness's plan facility.
-- `Subagent (general-purpose):` → `subagent` tool, `agent: "general"` (`description`, `prompt`; `background` optional; pass `sessionID` to continue a previous subagent).
-- Skill invocation → the `skill` tool.
+- Create or update todos → `todowrite` when available (`experimental.todo`); otherwise track the plan in a markdown file (or the harness's plan facility) instead.
+- `Subagent (general-purpose):` → `subagent` tool, `agent: "general"` (`description`, `prompt`; pass `sessionID` to continue a previous subagent).
+- Invoke a skill → OpenCode's native `skill` tool. Skill ids are bare names, so drop the `superpowers:` prefix skills use when they name each other (`superpowers:brainstorming` → `skill` with `id: "brainstorming"`).
 - Read files → `read`.
-- Create, edit, or delete files → `patch` (`patchText`), else `write` / `edit`; deletions via `shell`.
-- Shell commands → `shell` (`command`, `workdir`, `timeout`, `background`).
+- Create, edit, or delete files → use `patch` with `patchText` when available; otherwise use `write` to create or overwrite files, `edit` for targeted changes, and `shell` for deletion.
+- Run shell commands → `shell` (`command`, `workdir`, `timeout`, `background`).
 - Search files → `grep`, `glob`.
-- Fetch a URL → `webfetch`; search the web → `websearch`.
+- Fetch a URL → `webfetch`.
+- Search the web → `websearch`.
+
+Use OpenCode's native `skill` tool to list and load skills.
 
 ## Subagents
 
@@ -79,7 +113,4 @@ Implementation skills (`test-driven-development`, `systematic-debugging`,
 | Architecture decisions, trade-offs, ADRs, or cross-service topology calls | `architect` |
 | Reviewing code for OWASP risks, secrets, injection, or auth | `security-reviewer` |
 
-## Precedence
-
-This file and direct human requests override skills; skills override default
-behavior. Skip a skill only when the human explicitly says to.
+</EXTREMELY_IMPORTANT>
