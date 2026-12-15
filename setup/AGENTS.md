@@ -54,3 +54,5 @@ User instructions (CLAUDE.md, AGENTS.md, GEMINI.md, etc, direct requests) take p
 <!-- agent-hub:fragment:tool-mapping -->
 
 <!-- agent-hub:fragment:subagents -->
+
+</EXTREMELY_IMPORTANT>
