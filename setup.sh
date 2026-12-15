@@ -6,7 +6,7 @@
 # .agents/skills, so either scope works with zero configuration.
 #
 #   Default scope: global (~/.agents/skills) - available in every project.
-#   --scope local: .agents/skills plus an AGENTS.md copy inside one project
+#   --scope local: .agents/skills plus a rendered AGENTS.md copy inside one project
 #   folder (you are asked for the path; this repo is the default). Local
 #   scope never touches user-level files; an existing AGENTS.md that differs
 #   from the setup/AGENTS.md template is left alone.
@@ -33,9 +33,11 @@
 #       OpenCode  ~/.config/opencode/AGENTS.md          every session
 #       Copilot   ~/.copilot/copilot-instructions.md    every repository (Agent Host;
 #                                                       Local agent uses profile storage)
-#   Both are copies of setup/AGENTS.md (the same template local scope installs
-#   at a project root). A file that differs is left alone unless it carries
-#   the managed marker; --clean removes only copies that still match.
+#   Both are rendered per harness from setup/AGENTS.md plus
+#   setup/fragments/<harness>/ (the same rendering local scope installs
+#   at a project root). A file that differs from the rendered rules is
+#   left alone unless it carries the managed marker; --clean removes
+#   only copies that still match.
 #
 # Idempotent. No dependencies beyond bash/coreutils. No sudo required.
 #
@@ -97,6 +99,7 @@ if [[ $interactive == "0" ]] && ! can_prompt; then quiet=1; fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 skills_dir="$repo_root/skills"
 template_agents="$repo_root/setup/AGENTS.md"
+fragments_dir="$repo_root/setup/fragments"
 local_target="$repo_root"
 
 # The interactive wizard is the shared, dependency-free arrow-key layer; it
@@ -218,34 +221,79 @@ remove_managed() {
     fi
 }
 
+# Assemble one harness's rules file: the shared-core template with each
+# <!-- agent-hub:fragment:<name> --> placeholder line replaced by that
+# harness's fragment (<name>.md, complete section incl. heading). Returns
+# non-zero on a missing fragment or a leftover placeholder, so a destination
+# is never written half-rendered. LF-only output so the sh and PowerShell
+# renderings are byte-identical.
+render_rules_file() { # $1 = harness, $2 = output path
+    local harness="$1" out="$2" line frag frag_text
+    [[ -f "$template_agents" ]] || return 1
+    : > "$out"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^\<\!--\ agent-hub:fragment:([a-z-]+)\ --\>[[:space:]]*$ ]]; then
+            frag="$fragments_dir/$harness/${BASH_REMATCH[1]}.md"
+            if [[ ! -f "$frag" ]]; then
+                echo "  rules fragment not found: $frag" >&2
+                return 1
+            fi
+            frag_text="$(awk '{ while (length($0) > 0 && substr($0, length($0)) == sprintf("%c", 13)) $0 = substr($0, 1, length($0) - 1) } { lines[NR] = $0 } END { n = NR; while (n > 0 && lines[n] == "") n--; if (n == 0) exit 1; for (i = 1; i <= n; i++) print lines[i] }' "$frag")" || return 1
+            printf '%s\n' "$frag_text"
+        else
+            printf '%s\n' "$line"
+        fi
+    done < "$template_agents" > "$out" || return 1
+    if grep -qF 'agent-hub:fragment:' "$out"; then
+        return 1
+    fi
+    printf '%s\n' "$marker" >> "$out"
+}
+
 install_project_agents() { # $1 = target project dir
-    local dst="$1/AGENTS.md"
+    local dst="$1/AGENTS.md" tmp
     if [[ ! -f "$template_agents" ]]; then
         echo "  skipped  project AGENTS.md - template not found: $template_agents" >&2
         return 0
     fi
+    # Phase 1 (design doc): the project file is the OpenCode rendering.
+    tmp="$(mktemp)"
+    if ! render_rules_file 'opencode' "$tmp"; then
+        echo "  skipped  project AGENTS.md - could not render opencode rules" >&2
+        rm -f "$tmp"
+        return 1
+    fi
     if [[ -f "$dst" ]]; then
-        if cmp -s "$dst" "$template_agents"; then
-            cp "$template_agents" "$dst"
+        if cmp -s "$dst" "$tmp"; then
+            cp "$tmp" "$dst"
             echo "  refreshed $dst"
         else
-            echo "  skipped  $dst - exists and differs from the template (merge by hand if you want the template version)" >&2
+            echo "  skipped  $dst - exists and differs from the rendered rules (merge by hand if you want the template version)" >&2
         fi
+        rm -f "$tmp"
         return 0
     fi
-    cp "$template_agents" "$dst"
+    cp "$tmp" "$dst"
+    rm -f "$tmp"
     echo "  installed $dst"
 }
 
 remove_project_agents() { # $1 = target project dir
-    local dst="$1/AGENTS.md"
+    local dst="$1/AGENTS.md" tmp
     [[ -f "$dst" && -f "$template_agents" ]] || return 0
-    if cmp -s "$dst" "$template_agents"; then
+    tmp="$(mktemp)"
+    if ! render_rules_file 'opencode' "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if cmp -s "$dst" "$tmp"; then
         rm "$dst"
         echo "  removed  $dst"
     else
-        echo "  kept     $dst - differs from the template" >&2
+        echo "  kept     $dst - differs from the rendered rules" >&2
     fi
+    rm -f "$tmp"
 }
 
 echo "Setup: scope=$scope mode=$mode target=$target_dir"
@@ -317,39 +365,64 @@ fi
 #   Copilot   ~/.copilot/copilot-instructions.md    (Agent Host personal, every repository;
 #                                                    VS Code Local agent uses profile storage instead)
 #
-# Both files are installed by default. Each is a copy of setup/AGENTS.md (the
-# same template local scope installs at a project root), so the full skill
-# discipline - catalog, tool mapping, agents table, precedence - is always on.
+# Both files are installed by default. Each is rendered per harness from
+# setup/AGENTS.md (shared core + fragment placeholders) plus that harness's
+# setup/fragments/<harness>/ sections (the same rendering local scope
+# installs at a project root), so the full skill discipline - invoke-first rule, tool
+# mapping, subagent guard - is always on, in that harness's own
+# tool vocabulary.
 # Ownership for refresh/--clean: a file is ours when it still matches the
-# template, or when it carries the managed marker (the marker covers files
-# written by earlier versions of this script). An existing file that differs
-# and has no marker is never overwritten. Plain Markdown, no frontmatter
-# required for these always-on files (frontmatter is only for *.instructions.md).
+# rendered rules for its harness, or when it carries the managed marker
+# (the marker covers files written by earlier versions of this script). An
+# existing file that differs and has no marker is never overwritten. Plain
+# Markdown, no frontmatter required for these always-on files (frontmatter
+# is only for *.instructions.md).
 
-install_rules_file() { # $1 = destination path (a copy of the setup/AGENTS.md template)
-    local dst="$1"
+
+install_rules_file() { # $1 = destination path, $2 = harness (rendered, not a plain copy)
+    local dst="$1" harness="$2" tmp
     if [[ ! -f "$template_agents" ]]; then
         echo "  skipped  $dst - template not found: $template_agents" >&2
         return 0
     fi
     mkdir -p "$(dirname "$dst")"
-    if [[ -f "$dst" ]] && ! cmp -s "$dst" "$template_agents" && ! grep -qF "$marker" "$dst" 2>/dev/null; then
+    tmp="$(mktemp)"
+    if ! render_rules_file "$harness" "$tmp"; then
+        echo "  skipped  $dst - could not render $harness rules" >&2
+        rm -f "$tmp"
+        return 1
+    fi
+    if [[ -f "$dst" ]] && ! cmp -s "$dst" "$tmp" && ! grep -qF "$marker" "$dst" 2>/dev/null; then
         echo "  skipped  $dst - exists and was not created by this script (back it up and remove it first to replace it)" >&2
+        rm -f "$tmp"
         return 0
     fi
-    cp "$template_agents" "$dst"
+    cp "$tmp" "$dst"
+    rm -f "$tmp"
     echo "  installed $dst"
 }
 
-remove_rules_file() { # $1 = destination path
-    local dst="$1"
+remove_rules_file() { # $1 = destination path, $2 = harness
+    local dst="$1" harness="$2" tmp
     [[ -f "$dst" ]] || return 0
-    if cmp -s "$dst" "$template_agents" 2>/dev/null || grep -qF "$marker" "$dst" 2>/dev/null; then
+    if grep -qF "$marker" "$dst" 2>/dev/null; then
+        rm "$dst"
+        echo "  removed  $dst"
+        return 0
+    fi
+    tmp="$(mktemp)"
+    if ! render_rules_file "$harness" "$tmp"; then
+        echo "  kept     $dst - could not render $harness rules" >&2
+        rm -f "$tmp"
+        return 1
+    fi
+    if cmp -s "$dst" "$tmp" || grep -qF "$marker" "$dst" 2>/dev/null; then
         rm "$dst"
         echo "  removed  $dst"
     else
-        echo "  kept     $dst - differs from the template" >&2
+        echo "  kept     $dst - differs from the rendered rules" >&2
     fi
+    rm -f "$tmp"
 }
 
 install_opencode_rules=1
@@ -366,13 +439,19 @@ if [[ $install_opencode_rules == "1" || $install_copilot_rules == "1" ]]; then
     else
         echo "Installing always-on rules files"
     fi
+    if [[ $clean != "1" ]]; then
+        tmp_check="$(mktemp)"
+        if [[ $install_opencode_rules == "1" ]]; then render_rules_file 'opencode' "$tmp_check" || exit 1; fi
+        if [[ $install_copilot_rules == "1" ]]; then render_rules_file 'copilot' "$tmp_check" || exit 1; fi
+        rm -f "$tmp_check"
+    fi
     if [[ $install_opencode_rules == "1" ]]; then
-        if [[ $clean == "1" ]]; then remove_rules_file "$HOME/.config/opencode/AGENTS.md"
-        else install_rules_file "$HOME/.config/opencode/AGENTS.md"; fi
+        if [[ $clean == "1" ]]; then remove_rules_file "$HOME/.config/opencode/AGENTS.md" 'opencode'
+        else install_rules_file "$HOME/.config/opencode/AGENTS.md" 'opencode'; fi
     fi
     if [[ $install_copilot_rules == "1" ]]; then
-        if [[ $clean == "1" ]]; then remove_rules_file "$HOME/.copilot/copilot-instructions.md"
-        else install_rules_file "$HOME/.copilot/copilot-instructions.md"; fi
+        if [[ $clean == "1" ]]; then remove_rules_file "$HOME/.copilot/copilot-instructions.md" 'copilot'
+        else install_rules_file "$HOME/.copilot/copilot-instructions.md" 'copilot'; fi
     fi
 elif [[ "$scope" != "global" ]]; then
     echo "  $local_scope_note"

@@ -384,6 +384,211 @@ function Test-McpInstallerWritesOpencodeV2 {
     }
 }
 
+# The rules template has per-harness fragments: the OpenCode destination must
+# get the OpenCode sections, the Copilot destination the Copilot sections,
+# never a verbatim copy of one template to both. Run the non-interactive
+# installer against throwaway USERPROFILEs and inspect the written files.
+function Test-RulesRenderPerHarness {
+    if ($env:OS -ne 'Windows_NT') {
+        Write-Skip 'SKIP: Windows-only installer test'
+        return
+    }
+    $marker = '<!-- agent-hub:managed -->'
+    $root = Join-Path $TmpRoot ('rules-' + [Guid]::NewGuid().ToString('N'))
+    $homeDir = Join-Path $root 'home'
+    $home2 = Join-Path $root 'home2'
+    $home3 = Join-Path $root 'home3'
+    New-Item -ItemType Directory -Path $homeDir, $home2, $home3 -Force | Out-Null
+    $savedProfile = $env:USERPROFILE
+    $setup = Join-Path $RepoRoot 'setup.ps1'
+    $frag = Join-Path $RepoRoot 'setup/fragments/opencode/tool-mapping.md'
+    $fragBak = "$frag.bak-test"
+    try {
+        # Main path: both harnesses rendered, refresh, then clean.
+        $env:USERPROFILE = $homeDir
+        $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+        $ocFile = Join-Path $homeDir '.config/opencode/AGENTS.md'
+        $cpFile = Join-Path $homeDir '.copilot/copilot-instructions.md'
+        if (-not (Test-Path -LiteralPath $ocFile)) { Write-Fail "opencode rules file not written: $(Get-Snippet $out)" }
+        if (-not (Test-Path -LiteralPath $cpFile)) { Write-Fail "copilot rules file not written: $(Get-Snippet $out)" }
+        if ((Test-Path -LiteralPath $ocFile) -and (Test-Path -LiteralPath $cpFile)) {
+            $oc = Get-Content -LiteralPath $ocFile -Raw
+            $cp = Get-Content -LiteralPath $cpFile -Raw
+            Assert-Contains -Label 'opencode rules keep patch mapping' -Haystack $oc -Needle 'patchText'
+            Assert-Contains -Label 'opencode rules keep sessionID continuation' -Haystack $oc -Needle 'sessionID'
+            Assert-Contains -Label 'copilot rules use copilot mapping' -Haystack $cp -Needle '## Tool mapping (Copilot)'
+            Assert-Contains -Label 'copilot rules note non-aliases' -Haystack $cp -Needle 'are not Copilot tool names'
+            Assert-Contains -Label 'copilot rules use slash skills' -Haystack $cp -Needle '/<skill-id>'
+            if ($cp.Contains('patchText')) { Write-Fail 'copilot rules contain patchText (opencode fragment leaked)' }
+            if ($cp.Contains('`sessionID` to continue')) { Write-Fail 'copilot rules contain sessionID continuation (opencode fragment leaked)' }
+            if ($oc.Contains('agent-hub:fragment:') -or $cp.Contains('agent-hub:fragment:')) { Write-Fail 'rendered rules still contain a fragment placeholder' }
+            if ($oc.Contains("`r") -or $cp.Contains("`r")) { Write-Fail 'rendered rules contain CR bytes (want LF only)' }
+            Assert-Contains -Label 'shared core in opencode rules' -Haystack $oc -Needle '## Red Flags'
+            Assert-Contains -Label 'shared core in copilot rules' -Haystack $cp -Needle '## Red Flags'
+                        if ($oc.Contains('## Skill catalog') -or $cp.Contains('## Skill catalog')) { Write-Fail 'rendered rules still contain the Skill catalog (slimmed out)' }
+            if ($oc.Contains('## Agents') -or $cp.Contains('## Agents')) { Write-Fail 'rendered rules still contain the Agents table (slimmed out)' }
+            if ($oc.Contains('## Loading skills') -or $cp.Contains('## Loading skills')) { Write-Fail 'rendered rules still contain a Loading skills section (removed; fallback lives in the mapping)' }
+            Assert-Contains -Label 'fallback read path in opencode mapping' -Haystack $oc -Needle 'If the skill is not discoverable, read'
+            Assert-Contains -Label 'fallback read path in copilot mapping' -Haystack $cp -Needle 'If the skill is not discoverable, read'
+
+            $ocLast = (($oc.Trim() -split "`n")[-1]).Trim()
+            if ($ocLast -cne $marker) { Write-Fail "opencode rules last line is not the managed marker: [$ocLast]" }
+            $cpLast = (($cp.Trim() -split "`n")[-1]).Trim()
+            if ($cpLast -cne $marker) { Write-Fail "copilot rules last line is not the managed marker: [$cpLast]" }
+        }
+        # Refresh is idempotent, then clean removes our rendered files.
+        $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+        if (Test-Path -LiteralPath $ocFile) {
+            Assert-Contains -Label 'refreshed opencode rules still rendered' -Haystack (Get-Content -LiteralPath $ocFile -Raw) -Needle 'patchText'
+        }
+        $out = & $HostExe -NoProfile -File $setup -Yes -Clean 2>&1 | Out-String
+        if (Test-Path -LiteralPath $ocFile) { Write-Fail 'clean did not remove rendered opencode rules' }
+        if (Test-Path -LiteralPath $cpFile) { Write-Fail 'clean did not remove rendered copilot rules' }
+
+        # Ownership: a user's own unmarked file is preserved by install and clean.
+        $env:USERPROFILE = $home2
+        $mineDir = Join-Path $home2 '.copilot'
+        New-Item -ItemType Directory -Path $mineDir -Force | Out-Null
+        $mine = Join-Path $mineDir 'copilot-instructions.md'
+        Set-Content -LiteralPath $mine -Value 'my own rules' -Encoding utf8
+        $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+        Assert-Contains -Label 'unmarked copilot file preserved on install' -Haystack (Get-Content -LiteralPath $mine -Raw) -Needle 'my own rules'
+        $out = & $HostExe -NoProfile -File $setup -Yes -Clean 2>&1 | Out-String
+        if (-not (Test-Path -LiteralPath $mine)) { Write-Fail 'clean removed an unmarked user copilot file' }
+
+        if ($oc.Contains('are not Copilot tool names')) { Write-Fail 'opencode rules contain copilot mapping line (copilot fragment leaked)' }
+        if (-not $oc.Contains([string][char]0x2192)) { Write-Fail 'opencode rules lost the UTF-8 arrow character' }
+
+        # Byte preservation: an unmarked user file (CRLF, no trailing newline)
+        # is hash-identical after install and clean.
+        $home2b = Join-Path $root 'home2b'
+        $mine2Dir = Join-Path $home2b '.copilot'
+        New-Item -ItemType Directory -Path $mine2Dir -Force | Out-Null
+        $mine2 = Join-Path $mine2Dir 'copilot-instructions.md'
+        [System.IO.File]::WriteAllText($mine2, "my own rules`r`nsecond line")
+        $mineHash = (Get-FileHash -LiteralPath $mine2 -Algorithm SHA256).Hash
+        $env:USERPROFILE = $home2b
+        $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+        if ((Get-FileHash -LiteralPath $mine2 -Algorithm SHA256).Hash -cne $mineHash) { Write-Fail 'install changed an unmarked user copilot file bytes' }
+        $out = & $HostExe -NoProfile -File $setup -Yes -Clean 2>&1 | Out-String
+        if ((Get-FileHash -LiteralPath $mine2 -Algorithm SHA256).Hash -cne $mineHash) { Write-Fail 'clean changed an unmarked user copilot file bytes' }
+
+        # Documented Windows path is PowerShell 5.1: rendering there must not
+        # mojibake the UTF-8 template (bare Get-Content decodes as ANSI).
+        $ps51 = Get-Command 'powershell.exe' -ErrorAction SilentlyContinue
+        if ($ps51) {
+            $home51 = Join-Path $root 'home51'
+            New-Item -ItemType Directory -Path $home51 -Force | Out-Null
+            $env:USERPROFILE = $home51
+            $out = & $ps51.Source -NoProfile -File $setup -Yes 2>&1 | Out-String
+            $oc51 = Join-Path $home51 '.config/opencode/AGENTS.md'
+            if (Test-Path -LiteralPath $oc51) {
+                $oc51text = Get-Content -LiteralPath $oc51 -Raw -Encoding UTF8
+                if (-not $oc51text.Contains([string][char]0x2192)) { Write-Fail 'powershell 5.1 rendering lost the UTF-8 arrow character' }
+                if ($oc51text.Contains([string][char]0x00E2)) { Write-Fail 'powershell 5.1 rendering contains mojibake' }
+            }
+            else {
+                Write-Fail "powershell 5.1 did not write opencode rules: $(Get-Snippet $out)"
+            }
+        }
+
+        # CRLF fragment sources still render LF-only output.
+        $fragCp = Join-Path $RepoRoot 'setup/fragments/copilot/tool-mapping.md'
+        $home4 = Join-Path $root 'home4'
+        New-Item -ItemType Directory -Path $home4 -Force | Out-Null
+        $origCp = [System.IO.File]::ReadAllText($fragCp)
+        try {
+            $crlfCp = ($origCp -replace "`r`n", "`n") -replace "`n", "`r`n"
+            [System.IO.File]::WriteAllText($fragCp, $crlfCp)
+            $env:USERPROFILE = $home4
+            $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+            $cp4 = Join-Path $home4 '.copilot/copilot-instructions.md'
+            if (Test-Path -LiteralPath $cp4) {
+                $cp4text = Get-Content -LiteralPath $cp4 -Raw
+                if ($cp4text.Contains("`r")) { Write-Fail 'CRLF fragment produced CR bytes in copilot rules' }
+                Assert-Contains -Label 'CRLF fragment still renders copilot mapping' -Haystack $cp4text -Needle '## Tool mapping (Copilot)'
+            }
+            else {
+                Write-Fail "CRLF fragment run did not write copilot rules: $(Get-Snippet $out)"
+            }
+        }
+        finally {
+            [System.IO.File]::WriteAllText($fragCp, $origCp)
+        }
+
+        # An empty fragment is an error, not a sectionless rules file.
+        $fragOcSub = Join-Path $RepoRoot 'setup/fragments/opencode/subagents.md'
+        $home5 = Join-Path $root 'home5'
+        New-Item -ItemType Directory -Path $home5 -Force | Out-Null
+        $origOcLoad = [System.IO.File]::ReadAllText($fragOcSub)
+        try {
+            [System.IO.File]::WriteAllText($fragOcSub, '')
+            $env:USERPROFILE = $home5
+            $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0) { Write-Fail 'installer succeeded with an empty fragment (want fail-closed)' }
+            if (Test-Path -LiteralPath (Join-Path $home5 '.config/opencode/AGENTS.md')) { Write-Fail 'installer wrote opencode rules despite empty fragment' }
+        }
+        finally {
+            [System.IO.File]::WriteAllText($fragOcSub, $origOcLoad)
+        }
+
+        # Local scope renders the OpenCode variant into the project AGENTS.md
+        # (run a copied minimal tree so the repo itself is not the target).
+        $copyRoot = Join-Path $root 'copy'
+        New-Item -ItemType Directory -Path (Join-Path $copyRoot 'skills/brainstorming') -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'lib') -Destination (Join-Path $copyRoot 'lib') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'setup') -Destination (Join-Path $copyRoot 'setup') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'skills/brainstorming/SKILL.md') -Destination (Join-Path $copyRoot 'skills/brainstorming/SKILL.md') -Force
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'agents') -Destination (Join-Path $copyRoot 'agents') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'setup.ps1') -Destination (Join-Path $copyRoot 'setup.ps1') -Force
+        $copySetup = Join-Path $copyRoot 'setup.ps1'
+        $projectAgents = Join-Path $copyRoot 'AGENTS.md'
+        $env:USERPROFILE = $homeDir
+        $out = & $HostExe -NoProfile -File $copySetup -Scope local -Yes 2>&1 | Out-String
+        if (-not (Test-Path -LiteralPath $projectAgents)) {
+            Write-Fail "local scope did not write project AGENTS.md: $(Get-Snippet $out)"
+        }
+        else {
+            $pa = Get-Content -LiteralPath $projectAgents -Raw
+            Assert-Contains -Label 'local project rules are the opencode rendering' -Haystack $pa -Needle 'patchText'
+            if ($pa.Contains('agent-hub:fragment:')) { Write-Fail 'local project rules still contain a fragment placeholder' }
+            $paLast = (($pa.Trim() -split "`n")[-1]).Trim()
+            if ($paLast -cne $marker) { Write-Fail "local project rules last line is not the managed marker: [$paLast]" }
+        }
+        $out = & $HostExe -NoProfile -File $copySetup -Scope local -Yes -Clean 2>&1 | Out-String
+        if (Test-Path -LiteralPath $projectAgents) { Write-Fail 'local clean did not remove rendered project AGENTS.md' }
+        Set-Content -LiteralPath $projectAgents -Value 'my own project rules' -Encoding utf8
+        $paHash = (Get-FileHash -LiteralPath $projectAgents -Algorithm SHA256).Hash
+        $out = & $HostExe -NoProfile -File $copySetup -Scope local -Yes 2>&1 | Out-String
+        if ((Get-FileHash -LiteralPath $projectAgents -Algorithm SHA256).Hash -cne $paHash) { Write-Fail 'local install changed an unmarked project AGENTS.md' }
+        # No plugin namespace: agent-hub installs bare skill ids, so the
+        # superpowers: prefix must not appear in sources or rendered rules.
+        $skillHits = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'skills') -Recurse -File -Include *.md | Select-String -SimpleMatch 'superpowers:')
+        if ($skillHits.Count -gt 0) { Write-Fail "skill bodies still contain the superpowers: namespace prefix ($($skillHits.Count) hits)" }
+        if ($oc.Contains('superpowers:') -or $cp.Contains('superpowers:')) { Write-Fail 'rendered rules still contain the superpowers: namespace prefix' }
+        # Fail closed: a missing fragment errors and writes nothing.
+        $env:USERPROFILE = $home3
+        if (Test-Path -LiteralPath $frag) {
+            Move-Item -LiteralPath $frag -Destination $fragBak
+            try {
+                $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0) { Write-Fail 'installer succeeded with a missing fragment (want fail-closed)' }
+                if (Test-Path -LiteralPath (Join-Path $home3 '.config/opencode/AGENTS.md')) { Write-Fail 'installer wrote opencode rules despite missing fragment' }
+            }
+            finally {
+                Move-Item -LiteralPath $fragBak -Destination $frag -Force
+            }
+        }
+        else {
+            Write-Fail "opencode tool-mapping fragment missing: $frag"
+        }
+    }
+    finally {
+        $env:USERPROFILE = $savedProfile
+        if (Test-Path -LiteralPath $fragBak) { Move-Item -LiteralPath $fragBak -Destination $frag -Force }
+        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 function Invoke-Main {
     $names = @(Get-ChildItem -Path function: |
         Where-Object { $_.Name -like 'Test-*' } |

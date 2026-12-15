@@ -50,67 +50,9 @@ These thoughts mean STOP—you're rationalizing:
 
 User instructions (CLAUDE.md, AGENTS.md, GEMINI.md, etc, direct requests) take precedence over skills, which in turn override default behavior. Only skip skill workflows or instructions when your human partner has explicitly told you to.
 
-## Skill catalog
 
-| Trigger | Skill |
-| --- | --- |
-| Creating something new or planning anything (features, refactors, talks, renovations) | `brainstorming` |
-| A spec or requirements exist and the work is multi-step | `writing-plans` |
-| Writing any production code or test | `test-driven-development` |
-| Any bug, test failure, or unexpected behavior | `systematic-debugging` |
-| Executing a plan yourself, inline, with no subagent tool | `executing-plans` |
-| Executing a plan with independent tasks via subagents | `subagent-driven-development` |
-| Two or more independent tasks with no shared state | `dispatching-parallel-agents` |
-| Feature work needing isolation from the current workspace | `using-git-worktrees` |
-| About to claim work is complete, fixed, or passing | `verification-before-completion` |
-| Finishing work and deciding how to integrate it | `finishing-a-development-branch` |
-| Reviewing changes, or preparing to merge | `requesting-code-review` |
-| Receiving code review feedback | `receiving-code-review` |
-| Writing or reviewing React components (hooks, server/client boundaries, Suspense, forms, a11y) | `react-patterns` |
-| React/Next.js performance work (re-renders, waterfalls, bundle size, server-side) | `react-performance` |
-| Writing ClickHouse schemas or queries, or a slow analytical query | `clickhouse-io` |
+<!-- agent-hub:fragment:tool-mapping -->
 
-## Loading skills
-
-- OpenCode: call the `skill` tool with the skill ID, or mention `@<skill-id>`.
-- VS Code Copilot: skills load automatically by description, or type `/<skill-id>` in chat.
-- If the skill ID is not discoverable, read the file directly: `.agents/skills/<skill-id>/SKILL.md` in a local-scope project, or `~/.agents/skills/<skill-id>/SKILL.md` for the user-level library.
-
-## Tool mapping (OpenCode)
-
-When a skill references a tool, substitute the OpenCode equivalent:
-
-- Create or update todos → `todowrite` when available (`experimental.todo`); otherwise track the plan in a markdown file (or the harness's plan facility) instead.
-- `Subagent (general-purpose):` → `subagent` tool, `agent: "general"` (`description`, `prompt`; pass `sessionID` to continue a previous subagent).
-- Invoke a skill → OpenCode's native `skill` tool. Skill ids are bare names, so drop the `superpowers:` prefix skills use when they name each other (`superpowers:brainstorming` → `skill` with `id: "brainstorming"`).
-- Read files → `read`.
-- Create, edit, or delete files → use `patch` with `patchText` when available; otherwise use `write` to create or overwrite files, `edit` for targeted changes, and `shell` for deletion.
-- Run shell commands → `shell` (`command`, `workdir`, `timeout`, `background`).
-- Search files → `grep`, `glob`.
-- Fetch a URL → `webfetch`.
-- Search the web → `websearch`.
-
-Use OpenCode's native `skill` tool to list and load skills.
-
-## Subagents
-
-<SUBAGENT-STOP>
-If you were dispatched as a subagent to execute a task the parent already
-scoped and authorized, execute that task. Never restart controller workflows
-(brainstorming, plan approval) — the parent has already approved the work.
-Implementation skills (`test-driven-development`, `systematic-debugging`,
-`verification-before-completion`) still apply in full.
-</SUBAGENT-STOP>
-
-## Agents
-
-| Trigger | Agent |
-| --- | --- |
-| Reviewing `.tsx`/`.jsx` changes (hooks, perf, a11y, RSC boundaries) | `react-reviewer` |
-| Reviewing TypeScript/JavaScript for type safety and async correctness | `typescript-reviewer` |
-| Reviewing C# / .NET changes (conventions, async, nullable types, perf) | `csharp-reviewer` |
-| Reviewing any diff in a fresh context; catch-all outside the C#, React, and TypeScript lanes | `code-reviewer` |
-| Architecture decisions, trade-offs, ADRs, or cross-service topology calls | `architect` |
-| Reviewing code for OWASP risks, secrets, injection, or auth | `security-reviewer` |
+<!-- agent-hub:fragment:subagents -->
 
 </EXTREMELY_IMPORTANT>
