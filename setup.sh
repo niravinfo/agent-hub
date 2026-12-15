@@ -368,8 +368,8 @@ fi
 # Both files are installed by default. Each is rendered per harness from
 # setup/AGENTS.md (shared core + fragment placeholders) plus that harness's
 # setup/fragments/<harness>/ sections (the same rendering local scope
-# installs at a project root), so the full skill discipline - catalog, tool
-# mapping, agents table, precedence - is always on, in that harness's own
+# installs at a project root), so the full skill discipline - invoke-first rule, tool
+# mapping, subagent guard - is always on, in that harness's own
 # tool vocabulary.
 # Ownership for refresh/--clean: a file is ours when it still matches the
 # rendered rules for its harness, or when it carries the managed marker

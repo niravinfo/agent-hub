@@ -425,7 +425,12 @@ function Test-RulesRenderPerHarness {
             if ($oc.Contains("`r") -or $cp.Contains("`r")) { Write-Fail 'rendered rules contain CR bytes (want LF only)' }
             Assert-Contains -Label 'shared core in opencode rules' -Haystack $oc -Needle '## Red Flags'
             Assert-Contains -Label 'shared core in copilot rules' -Haystack $cp -Needle '## Red Flags'
-            Assert-Contains -Label 'shared catalog in copilot rules' -Haystack $cp -Needle '## Skill catalog'
+                        if ($oc.Contains('## Skill catalog') -or $cp.Contains('## Skill catalog')) { Write-Fail 'rendered rules still contain the Skill catalog (slimmed out)' }
+            if ($oc.Contains('## Agents') -or $cp.Contains('## Agents')) { Write-Fail 'rendered rules still contain the Agents table (slimmed out)' }
+            if ($oc.Contains('## Loading skills') -or $cp.Contains('## Loading skills')) { Write-Fail 'rendered rules still contain a Loading skills section (removed; fallback lives in the mapping)' }
+            Assert-Contains -Label 'fallback read path in opencode mapping' -Haystack $oc -Needle 'If the skill is not discoverable, read'
+            Assert-Contains -Label 'fallback read path in copilot mapping' -Haystack $cp -Needle 'If the skill is not discoverable, read'
+
             $ocLast = (($oc.Trim() -split "`n")[-1]).Trim()
             if ($ocLast -cne $marker) { Write-Fail "opencode rules last line is not the managed marker: [$ocLast]" }
             $cpLast = (($cp.Trim() -split "`n")[-1]).Trim()
@@ -512,19 +517,19 @@ function Test-RulesRenderPerHarness {
         }
 
         # An empty fragment is an error, not a sectionless rules file.
-        $fragOcLoad = Join-Path $RepoRoot 'setup/fragments/opencode/loading-skills.md'
+        $fragOcSub = Join-Path $RepoRoot 'setup/fragments/opencode/subagents.md'
         $home5 = Join-Path $root 'home5'
         New-Item -ItemType Directory -Path $home5 -Force | Out-Null
-        $origOcLoad = [System.IO.File]::ReadAllText($fragOcLoad)
+        $origOcLoad = [System.IO.File]::ReadAllText($fragOcSub)
         try {
-            [System.IO.File]::WriteAllText($fragOcLoad, '')
+            [System.IO.File]::WriteAllText($fragOcSub, '')
             $env:USERPROFILE = $home5
             $out = & $HostExe -NoProfile -File $setup -Yes 2>&1 | Out-String
             if ($LASTEXITCODE -eq 0) { Write-Fail 'installer succeeded with an empty fragment (want fail-closed)' }
             if (Test-Path -LiteralPath (Join-Path $home5 '.config/opencode/AGENTS.md')) { Write-Fail 'installer wrote opencode rules despite empty fragment' }
         }
         finally {
-            [System.IO.File]::WriteAllText($fragOcLoad, $origOcLoad)
+            [System.IO.File]::WriteAllText($fragOcSub, $origOcLoad)
         }
 
         # Local scope renders the OpenCode variant into the project AGENTS.md
@@ -556,6 +561,11 @@ function Test-RulesRenderPerHarness {
         $paHash = (Get-FileHash -LiteralPath $projectAgents -Algorithm SHA256).Hash
         $out = & $HostExe -NoProfile -File $copySetup -Scope local -Yes 2>&1 | Out-String
         if ((Get-FileHash -LiteralPath $projectAgents -Algorithm SHA256).Hash -cne $paHash) { Write-Fail 'local install changed an unmarked project AGENTS.md' }
+        # No plugin namespace: agent-hub installs bare skill ids, so the
+        # superpowers: prefix must not appear in sources or rendered rules.
+        $skillHits = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'skills') -Recurse -File -Include *.md | Select-String -SimpleMatch 'superpowers:')
+        if ($skillHits.Count -gt 0) { Write-Fail "skill bodies still contain the superpowers: namespace prefix ($($skillHits.Count) hits)" }
+        if ($oc.Contains('superpowers:') -or $cp.Contains('superpowers:')) { Write-Fail 'rendered rules still contain the superpowers: namespace prefix' }
         # Fail closed: a missing fragment errors and writes nothing.
         $env:USERPROFILE = $home3
         if (Test-Path -LiteralPath $frag) {

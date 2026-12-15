@@ -288,7 +288,13 @@ test_rules_render_per_harness() {
         if grep -q $'\r' "$oc" "$cp"; then _fail 'rendered rules contain CR bytes (want LF only)'; fi
         grep -qF '## Red Flags' "$oc" || _fail 'shared core missing from opencode rules'
         grep -qF '## Red Flags' "$cp" || _fail 'shared core missing from copilot rules'
-        grep -qF '## Skill catalog' "$cp" || _fail 'shared catalog missing from copilot rules'
+            if grep -qF '## Skill catalog' "$oc" "$cp"; then _fail 'rendered rules still contain the Skill catalog (slimmed out)'; fi
+    if grep -qF '## Agents' "$oc" "$cp"; then _fail 'rendered rules still contain the Agents table (slimmed out)'; fi
+    if grep -qF '## Loading skills' "$oc" "$cp"; then _fail 'rendered rules still contain a Loading skills section (removed; fallback lives in the mapping)'; fi
+    grep -qF 'If the skill is not discoverable, read' "$oc" || _fail 'fallback read path missing from opencode mapping'
+    grep -qF 'If the skill is not discoverable, read' "$cp" || _fail 'fallback read path missing from copilot mapping'
+    if grep -qF 'superpowers:' "$oc" "$cp"; then _fail 'rendered rules still contain the superpowers: namespace prefix'; fi
+
         [[ "$(tail -n 1 "$oc")" == "$marker" ]] || _fail "opencode rules last line is not the managed marker: [$(tail -n 1 "$oc")]"
         [[ "$(tail -n 1 "$cp")" == "$marker" ]] || _fail "copilot rules last line is not the managed marker: [$(tail -n 1 "$cp")]"
     fi
@@ -336,7 +342,7 @@ test_rules_render_per_harness() {
     mv "$frag_cp.orig-test" "$frag_cp"
 
     # An empty fragment is an error, not a sectionless rules file.
-    frag_oc="$REPO_ROOT/setup/fragments/opencode/loading-skills.md"
+    frag_oc="$REPO_ROOT/setup/fragments/opencode/subagents.md"
     cp "$frag_oc" "$frag_oc.orig-test"
     : > "$frag_oc"
     mkdir -p "$TMP_ROOT/home-rules5"
@@ -370,6 +376,9 @@ test_rules_render_per_harness() {
     cp "$copy_root/AGENTS.md" "$copy_root/expected.bin"
     out="$( cd "$copy_root" && HOME="$home" bash "$copy_root/setup.sh" --scope local --yes 2>&1 )"
     cmp -s "$copy_root/AGENTS.md" "$copy_root/expected.bin" || _fail 'local install changed an unmarked project AGENTS.md'
+    # No plugin namespace: agent-hub installs bare skill ids, so the
+    # superpowers: prefix must not appear in skill sources.
+    if grep -r --include='*.md' -q 'superpowers:' "$REPO_ROOT/skills"; then _fail 'skill bodies still contain the superpowers: namespace prefix'; fi
     # Fail closed: a missing fragment errors and writes nothing.
     if [[ -f "$frag" ]]; then
         mv "$frag" "$frag.bak-test"

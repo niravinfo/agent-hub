@@ -50,41 +50,7 @@ These thoughts mean STOP—you're rationalizing:
 
 User instructions (CLAUDE.md, AGENTS.md, GEMINI.md, etc, direct requests) take precedence over skills, which in turn override default behavior. Only skip skill workflows or instructions when your human partner has explicitly told you to.
 
-## Skill catalog
-
-| Trigger | Skill |
-| --- | --- |
-| Creating something new or planning anything (features, refactors, talks, renovations) | `brainstorming` |
-| A spec or requirements exist and the work is multi-step | `writing-plans` |
-| Writing any production code or test | `test-driven-development` |
-| Any bug, test failure, or unexpected behavior | `systematic-debugging` |
-| Executing a plan yourself, inline, with no subagent tool | `executing-plans` |
-| Executing a plan with independent tasks via subagents | `subagent-driven-development` |
-| Two or more independent tasks with no shared state | `dispatching-parallel-agents` |
-| Feature work needing isolation from the current workspace | `using-git-worktrees` |
-| About to claim work is complete, fixed, or passing | `verification-before-completion` |
-| Finishing work and deciding how to integrate it | `finishing-a-development-branch` |
-| Reviewing changes, or preparing to merge | `requesting-code-review` |
-| Receiving code review feedback | `receiving-code-review` |
-| Writing or reviewing React components (hooks, server/client boundaries, Suspense, forms, a11y) | `react-patterns` |
-| React/Next.js performance work (re-renders, waterfalls, bundle size, server-side) | `react-performance` |
-| Writing ClickHouse schemas or queries, or a slow analytical query | `clickhouse-io` |
-
-<!-- agent-hub:fragment:loading-skills -->
 
 <!-- agent-hub:fragment:tool-mapping -->
 
 <!-- agent-hub:fragment:subagents -->
-
-## Agents
-
-| Trigger | Agent |
-| --- | --- |
-| Reviewing `.tsx`/`.jsx` changes (hooks, perf, a11y, RSC boundaries) | `react-reviewer` |
-| Reviewing TypeScript/JavaScript for type safety and async correctness | `typescript-reviewer` |
-| Reviewing C# / .NET changes (conventions, async, nullable types, perf) | `csharp-reviewer` |
-| Reviewing any diff in a fresh context; catch-all outside the C#, React, and TypeScript lanes | `code-reviewer` |
-| Architecture decisions, trade-offs, ADRs, or cross-service topology calls | `architect` |
-| Reviewing code for OWASP risks, secrets, injection, or auth | `security-reviewer` |
-
-</EXTREMELY_IMPORTANT>
