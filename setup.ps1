@@ -658,7 +658,7 @@ else {
 
 function Get-AgentDescription {
     param([string]$Path)
-    $m = Select-String -LiteralPath $Path -Pattern '^description:\s*(.+)' | Select-Object -First 1
+    $m = Select-String -LiteralPath $Path -Pattern '^description:\s*(.+)' -Encoding UTF8 | Select-Object -First 1
     if ($m) { return $m.Matches[0].Groups[1].Value.Trim() }
     return ''
 }
@@ -760,7 +760,7 @@ function Install-OpenCodeAgentCopy {
         return $false
     }
     if (-not (Test-AgentDstReady $Dst)) { return $false }
-    $lines = @(Get-Content -LiteralPath $Src)
+    $lines = @(Get-Content -LiteralPath $Src -Encoding UTF8)
     $hasFm = ($lines.Count -gt 0 -and $lines[0] -eq '---')
     $out = New-Object System.Collections.Generic.List[string]
     if (-not $hasFm) {
@@ -796,7 +796,7 @@ function Install-CopilotAgentCopy {
         throw "agent has no description frontmatter: $Src"
     }
     $tools = Get-AgentTools $Id
-    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src))
+    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src -Encoding UTF8))
     $out = New-Object System.Collections.Generic.List[string]
     [void]$out.Add('---')
     [void]$out.Add("description: $desc")
@@ -825,7 +825,7 @@ function Install-ClaudeAgentCopy {
         throw "agent has no description frontmatter: $Src"
     }
     $tools = Get-ClaudeAgentTools $Id
-    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src))
+    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src -Encoding UTF8))
     $out = New-Object System.Collections.Generic.List[string]
     [void]$out.Add('---')
     [void]$out.Add("name: $Id")
