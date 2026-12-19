@@ -39,7 +39,7 @@ try {
     $claudeMd = Join-Path $Copy 'CLAUDE.md'
     $claudeText = Read-Text $claudeMd
     Assert-True 'project CLAUDE.md installed' ($null -ne $claudeText)
-    Assert-Contains 'CLAUDE.md has Claude tool mapping' $claudeText 'Tool mapping (Claude Code)'
+    Assert-Contains 'CLAUDE.md has upstream Claude notes' $claudeText '# Claude Code Tool Notes'
     Assert-Contains 'CLAUDE.md carries managed marker' $claudeText '<!-- agent-hub:managed -->'
     Assert-NotContains 'CLAUDE.md has no OpenCode todowrite' $claudeText 'todowrite'
     Assert-True 'existing local AGENTS.md still installed' (Test-Path -LiteralPath (Join-Path $Copy 'AGENTS.md'))

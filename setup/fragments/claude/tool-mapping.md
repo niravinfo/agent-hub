@@ -1,14 +1,29 @@
-## Tool mapping (Claude Code)
+# Claude Code Tool Notes
 
-When a skill references a tool, substitute the Claude Code equivalent:
+Claude Code is the reference harness: skills speak its vocabulary
+(`Agent` for a subagent dispatch, todos, `Skill`). These notes cover the
+one place Claude Code can run a plan cheaper than the skills' default
+shape. It is opt-in by your human partner and changes nothing the skills
+require.
 
-- Create or update todos → `TodoWrite`.
-- `Subagent (general-purpose):` → the `Agent` tool with `subagent_type` set to the agent id from the Agents table below (give it a `description` and a `prompt`).
-- Invoke a skill → Claude Code's native `Skill` tool with the bare skill name (e.g. `brainstorming`); users can also invoke skills directly with `/<skill-name>`.
-- Read files → `Read`.
-- Create, edit, or delete files → `Write` to create, `Edit` to change, and Bash (`rm`) to delete.
-- Run shell commands → `Bash`.
-- Search files → `Grep` for text and `Glob` for paths.
-- Fetch a URL → `WebFetch`; search the web → `WebSearch` when available.
+## Cheaper orchestration for subagent-driven development
 
-Skills are discovered from `~/.claude/skills/` (global) and `.claude/skills/` (project); Claude Code does not read the shared `~/.agents/skills/` directory, which is why this installer also installs skills to the Claude directory when Claude is selected.
+The controller session is the most expensive seat in a
+subagent-driven-development run: it reads every dispatch
+result and every report, and it usually runs on the session's most
+capable model. Claude Code supports nested subagents (three layers below
+the main conversation by default; `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`
+adjusts it), so the whole loop can run one layer down.
+
+When your human partner asks for it — or has said the session model is
+too expensive to spend on coordination — dispatch ONE orchestrator
+subagent on a mid-tier model with the plan path and the instruction to
+use subagent-driven-development end to end. The orchestrator
+dispatches its own implementers and reviewers per that skill's Model
+Selection; the workspace and ledger live on disk, so nothing is lost to
+the extra layer. Its final message must carry the "Rulings I made" and
+"Deferred minors" lists verbatim — those lists are how the decisions
+reach your human partner, and you relay them, not summarize them.
+
+Do this only for a whole plan. Nesting a single task's dispatch buys
+nothing and adds a seat.

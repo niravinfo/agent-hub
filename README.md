@@ -1,8 +1,9 @@
 # agent-hub
 
-A local library of agent skills, subagent roles, and MCP servers for
-**OpenCode**, **GitHub Copilot**, and **Claude Code**. Install once at user level and they are
-available in every project.
+A local library of agent skills and subagent roles for **OpenCode**,
+**GitHub Copilot**, and **Claude Code**, plus MCP servers for OpenCode and
+Copilot (Claude MCP setup is a later phase). Install once at user level and
+they are available in every project.
 
 ## What's included
 

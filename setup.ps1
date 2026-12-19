@@ -138,7 +138,7 @@ if (-not $quiet) {
         $harnessTitle = if ($Clean) { "Which rules files apply?" } else { "Which harness do you want to configure?" }
         # Checkboxes, not a 'Both' entry: the widget refuses an all-off answer,
         # so the old one-of-three menu becomes a pair of skip flags.
-        $chosen = Show-TuiMulti -Title $harnessTitle -Options @('OpenCode', 'Copilot', 'Claude') -Default @($true, $true, $true)
+        $chosen = Show-TuiMulti -Title $harnessTitle -Options @('OpenCode', 'Copilot', 'Claude') -Default @($true, $true, (-not $SkipClaude))
         $skipOpenCodeRules = -not $chosen[0]
         $skipCopilotRules = -not $chosen[1]
         if (-not $SkipClaude) { $skipClaudeRules = -not $chosen[2] }
@@ -416,8 +416,9 @@ if ($installClaudeSkills) {
 
 # --- Always-on rules (always installed) -------------------------------------
 #
-# Skills discovery is not intent mapping: OpenCode and VS Code Copilot both
-# discover ~/.agents/skills on their own, but neither forces the discipline of
+# Skills discovery is not intent mapping: OpenCode and VS Code Copilot
+# discover ~/.agents/skills and Claude Code discovers ~/.claude/skills on
+# their own, but none forces the discipline of
 # loading a matching skill before work starts. Each harness has exactly one
 # always-on user-level file that can supply that nudge:
 #
@@ -632,19 +633,22 @@ else {
 #
 # Canonical agents live in agents/<id>.md (OpenCode format: description +
 # mode: subagent + optional permissions). Each is installed per the harness
-# answer already given above (no new question): Both installs both copies,
-# OpenCode-only / Copilot-only install just theirs.
+# answer already given above (no new question).
 #
-#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim) and
-#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted).
-#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim) and
-#                 Copilot  <target>/.github/agents/<id>.agent.md (converted).
+#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim),
+#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted), and
+#                 Claude   ~/.claude/agents/<id>.md (converted).
+#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim),
+#                 Copilot  <target>/.github/agents/<id>.agent.md (converted), and
+#                 Claude   <target>/.claude/agents/<id>.md (converted).
 #
-# The Copilot copy keeps `description`, gains a `tools:` array (architect gets
-# read/search/edit since it drafts proposals; the read-only reviewers get
-# read/search - `search` covers both text and file search; `grep` is not a
-# Copilot tool alias), and drops the OpenCode-only `mode`/`permissions` keys;
-# the body is unchanged.
+# The Copilot copy keeps `description` and gains a `tools:` array (architect
+# gets read/search/edit since it drafts proposals; the read-only reviewers
+# get read/search - `search` covers both text and file search; `grep` is not
+# a Copilot tool alias). The Claude copy keeps the slug `name` and
+# `description`, gains a `tools:` list (architect gets Edit/Write; reviewers
+# get Read/Grep/Glob/Bash plus `disallowedTools: Edit, Write`). Both drop
+# the OpenCode-only `mode`/`permissions` keys; the body is unchanged.
 #
 # Installed file copies carry the managed marker (<!-- agent-hub:managed -->)
 # as an HTML comment line right after the frontmatter, so refresh and -Clean

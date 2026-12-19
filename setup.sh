@@ -24,7 +24,7 @@
 #
 #   Interactive by default: on a real terminal a bare ./setup.sh drives an
 #   arrow-key wizard - what to do (install or clean), which harnesses to
-#   configure (OpenCode and/or Copilot checkboxes; at least one), how to
+#   configure (OpenCode, Copilot and/or Claude checkboxes; at least one), how to
 #   install skills (copy or link shortcut), and where (global or local
 #   scope). It then prints a summary and asks to proceed before changing
 #   anything. Pass any flag explicitly to skip its question; --yes answers
@@ -146,7 +146,9 @@ if [[ $quiet == "0" ]]; then
     if [[ $clean == "1" ]]; then harness_title="Which rules files apply?"; fi
     # Checkboxes, not a "Both" entry: neither on is refused by the widget, so
     # the old one-of-three menu becomes a bitstring of skips.
-    chosen="$(tui_multi "$harness_title" 111 "OpenCode" "Copilot" "Claude")"
+    harness_default="111"
+    [[ $skip_claude_explicit == "1" ]] && harness_default="110"
+    chosen="$(tui_multi "$harness_title" "$harness_default" "OpenCode" "Copilot" "Claude")"
     [[ "${chosen:0:1}" == "1" ]] || skip_opencode_rules=1
     [[ "${chosen:1:1}" == "1" ]] || skip_copilot_rules=1
     if [[ $skip_claude_explicit == "0" ]]; then
@@ -466,8 +468,9 @@ fi
 
 # --- Always-on rules (always installed) --------------------------------------
 #
-# Skills discovery is not intent mapping: OpenCode and VS Code Copilot both
-# discover ~/.agents/skills on their own, but neither forces the discipline of
+# Skills discovery is not intent mapping: OpenCode and VS Code Copilot
+# discover ~/.agents/skills and Claude Code discovers ~/.claude/skills on
+# their own, but none forces the discipline of
 # loading a matching skill before work starts. Each harness has exactly one
 # always-on user-level file that can supply that nudge:
 #
@@ -579,19 +582,22 @@ fi
 #
 # Canonical agents live in agents/<id>.md (OpenCode format: description +
 # mode: subagent + optional permissions). Each is installed per the harness
-# answer already given above (no new question): Both installs both copies,
-# OpenCode-only / Copilot-only install just theirs.
+# answer already given above (no new question).
 #
-#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim) and
-#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted).
-#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim) and
-#                 Copilot  <target>/.github/agents/<id>.agent.md (converted).
+#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim),
+#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted), and
+#                 Claude   ~/.claude/agents/<id>.md (converted).
+#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim),
+#                 Copilot  <target>/.github/agents/<id>.agent.md (converted), and
+#                 Claude   <target>/.claude/agents/<id>.md (converted).
 #
-# The Copilot copy keeps `description`, gains a `tools:` array (architect gets
-# read/search/edit since it drafts proposals; the read-only reviewers get
-# read/search - `search` covers both text and file search; `grep` is not a
-# Copilot tool alias), and drops the OpenCode-only `mode`/`permissions` keys;
-# the body is unchanged.
+# The Copilot copy keeps `description` and gains a `tools:` array (architect
+# gets read/search/edit since it drafts proposals; the read-only reviewers
+# get read/search - `search` covers both text and file search; `grep` is not
+# a Copilot tool alias). The Claude copy keeps the slug `name` and
+# `description`, gains a `tools:` list (architect gets Edit/Write; reviewers
+# get Read/Grep/Glob/Bash plus `disallowedTools: Edit, Write`). Both drop
+# the OpenCode-only `mode`/`permissions` keys; the body is unchanged.
 #
 # Installed file copies carry the managed marker (<!-- agent-hub:managed -->)
 # as an HTML comment line right after the frontmatter, so refresh and --clean
@@ -644,7 +650,7 @@ agent_body() { # $1 = src file -> everything after the closing --- frontmatter l
     # Only the leading frontmatter counts: a body line of exactly --- (e.g. a
     # Markdown rule) must be kept. Files without leading frontmatter pass
     # through unchanged.
-    awk 'NR==1 { if ($0 != "---") { nofm=1 } } nofm { print; next } NR==1 { next } c<1 && $0=="---" { c++; next } 1' "$1"
+    awk 'NR==1 { if ($0 != "---") { nofm=1 } else { infm=1; next } } nofm { print; next } infm && $0=="---" { infm=0; next } infm { next } { print }' "$1"
 }
 
 is_managed_agent() { # $1 = path -> true when the path is a symlink or a marked file
