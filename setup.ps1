@@ -540,7 +540,7 @@ function Install-ProjectAgents {
             Write-Host "  refreshed $dst"
         }
         else {
-            Write-Warning "skipped $dst - exists and differs from the rendered rules (merge by hand if you want the template version)"
+            Write-Warning "skipped $dst - exists and differs from the rendered rules (merge the template version into it if you want it)"
         }
         return
     }

@@ -1,9 +1,8 @@
 # agent-hub
 
 A local library of agent skills and subagent roles for **OpenCode**,
-**GitHub Copilot**, and **Claude Code**, plus MCP servers for OpenCode and
-Copilot (Claude MCP setup is a later phase). Install once at user level and
-they are available in every project.
+**GitHub Copilot**, and **Claude Code**, plus MCP setup documentation for all
+three. Install once at user level and they are available in every project.
 
 ## What's included
 
@@ -17,7 +16,6 @@ they are available in every project.
 
 - Windows: PowerShell 5.1 or newer.
 - macOS / Linux: bash.
-- The MCP installer on macOS / Linux also needs Python 3.
 - Playwright is optional and needs Node.js 18 or newer.
 
 ## Install
@@ -81,29 +79,11 @@ both inject the same bootstrap discipline and load duplicate skills.
 
 ## MCP servers
 
-The MCP installer adds two remote, keyless servers: **Context7** for library
+Two remote, keyless servers are documented: **Context7** for library
 documentation and **DeepWiki** for questions about public GitHub repositories.
 
-**Windows**
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\setup-mcp.ps1
-```
-
-**macOS / Linux**
-
-```bash
-bash setup-mcp.sh
-```
-
-The wizard asks whether to configure user or project level, which app to
-configure (OpenCode and/or Copilot), and which servers to add. Existing
-entries are kept, files are backed up as `.bak`, and it asks before writing.
-If an OpenCode config contains JSONC comments, the installer leaves it
-untouched and prints the block to merge by hand.
-
-For manual configuration, VS Code, and the optional Playwright browser server,
-see [mcp/README.md](mcp/README.md).
+For per-harness configuration (OpenCode, Copilot, Claude Code, VS Code) and
+the optional Playwright browser server, see [mcp/README.md](mcp/README.md).
 
 ## Verify
 
@@ -112,6 +92,7 @@ Check MCP servers:
 ```bash
 opencode mcp list
 copilot mcp list
+claude mcp list
 ```
 
 Check that skills load:
@@ -126,8 +107,8 @@ Re-run the skills installer after pulling changes. To remove what it
 installed, run it again and choose **Clean up installed files**. Use the same
 scope, harness, and target you installed with.
 
-For MCP servers, remove the `context7` and `deepwiki` entries from your config,
-or restore its `.bak` copy.
+For MCP servers, delete the `context7` and `deepwiki` entries from your config
+(see [mcp/README.md](mcp/README.md)).
 
 ## Add a skill or agent
 

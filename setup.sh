@@ -330,7 +330,7 @@ install_project_agents() { # $1 = target project dir, $2 = file (default AGENTS.
             cp "$tmp" "$dst"
             echo "  refreshed $dst"
         else
-            echo "  skipped  $dst - exists and differs from the rendered rules (merge by hand if you want the template version)" >&2
+            echo "  skipped  $dst - exists and differs from the rendered rules (merge the template version into it if you want it)" >&2
         fi
         rm -f "$tmp"
         return 0

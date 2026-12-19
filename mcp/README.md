@@ -9,30 +9,10 @@ This repo supports two remote, keyless servers:
 
 The optional Playwright server is covered below.
 
-## Install with the wizard
+Add the entries to the existing object named in each section, and restart
+the agent session afterwards.
 
-**Windows**
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\setup-mcp.ps1
-```
-
-**macOS / Linux**
-
-```bash
-bash setup-mcp.sh
-```
-
-The wizard asks three things:
-
-1. User level or project level.
-2. OpenCode and/or Copilot.
-3. `context7` and/or `deepwiki`.
-
-It shows the target files and asks before writing. Existing servers are kept,
-and every file it changes is backed up as `<file>.bak`.
-
-## Manual setup
+## Configuration
 
 ### OpenCode
 
@@ -93,6 +73,41 @@ Add both servers under `mcpServers`:
 Copilot CLI reads `.mcp.json` for workspace configuration. `.vscode/mcp.json`
 is a VS Code file and is not read by the CLI.
 
+### Claude Code
+
+| Level | File |
+| --- | --- |
+| User | `~/.claude.json` (inside `$CLAUDE_CONFIG_DIR` when that is set) |
+| Project | `.mcp.json` in the project root (the same file as Copilot project level above) |
+
+Add both servers under the top-level `mcpServers` object. For the user
+level, merge into the existing `mcpServers` object in `~/.claude.json` —
+that file also holds sign-in and project state, so never replace it with
+just this snippet. The `type` field is required: an entry with `url` and no
+`type` is read as a stdio server and skipped.
+
+```json
+{
+  "mcpServers": {
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
+    },
+    "deepwiki": {
+      "type": "http",
+      "url": "https://mcp.deepwiki.com/mcp"
+    }
+  }
+}
+```
+
+The CLI, the Desktop app's Code tab, and the VS Code extension all read
+these two files, so no `claude` CLI is needed. If you do use the CLI, the
+equivalent is `claude mcp add --transport http --scope user context7 https://mcp.context7.com/mcp`
+(replace `user` with `project` for project level). Project-level servers
+from `.mcp.json` need a one-time approval prompt in interactive sessions
+before Claude connects to them.
+
 ### VS Code
 
 VS Code uses `.vscode/mcp.json` with a `servers` object:
@@ -134,7 +149,7 @@ Add the server to the file for your client.
 }
 ```
 
-**Copilot**, under `mcpServers`:
+**Copilot and Claude Code**, under `mcpServers`:
 
 ```json
 "playwright": {
@@ -161,6 +176,7 @@ The first run downloads `@playwright/mcp@latest`; later runs use the cache.
 ```bash
 opencode mcp list
 copilot mcp list
+claude mcp list
 ```
 
 Inside a Copilot CLI session, `/mcp list` also works. Restart any open session
@@ -168,10 +184,8 @@ after changing a config file.
 
 ## Troubleshooting
 
-- **The installer skipped my file.** It only rewrites plain JSON. A JSONC file
-  with comments is left untouched; merge the block by hand.
-- **A server name is already taken.** If the name is used for a different URL,
-  the installer keeps your entry and leaves it alone.
-- **I need the previous file.** Every changed file has a `.bak` copy next to it.
-- **I want to remove the servers.** Delete their entries, or restore the
-  `.bak` copy.
+- **A server name is already taken.** If the name is used for a different URL
+  in your config, keep your entry or rename ours — do not overwrite it blindly.
+- **I want to remove the servers.** Delete their entries from the config file.
+- **Claude says a project server is pending approval.** Run `claude` in the
+  project and approve it once, or check `/mcp` inside a session.
