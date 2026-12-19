@@ -2,7 +2,7 @@
 // User level: ~/.config/opencode/opencode.json(c)
 // Project level: <project>/opencode.json(c)
 //
-// Merge this "mcp" block, or run setup-mcp.sh / setup-mcp.ps1.
+// Add this "mcp" block to your OpenCode config (see mcp/README.md).
 // Both servers are keyless. To raise Context7's rate limits, add an
 // Authorization header with an API key from context7.com.
 {

@@ -3,11 +3,14 @@
 # Installs this repo's skills and agents into agent discovery locations.
 #
 # OpenCode and VS Code Copilot both auto-discover ~/.agents/skills and
-# .agents/skills, so either scope works with zero configuration.
+# .agents/skills, so either scope works with zero configuration. Claude Code
+# does not discover that shared directory, so Claude-selected runs also
+# install skills into ~/.claude/skills (global) or <project>/.claude/skills (local).
 #
 #   Default scope: global (~/.agents/skills) - available in every project.
 #   --scope local: .agents/skills plus a rendered AGENTS.md copy inside one project
-#   folder (you are asked for the path; this repo is the default). Local
+#   folder (you are asked for the path; this repo is the default), plus a rendered
+#   CLAUDE.md when Claude is selected. Local
 #   scope never touches user-level files; an existing AGENTS.md that differs
 #   from the setup/AGENTS.md template is left alone.
 #
@@ -16,24 +19,27 @@
 #
 #   --clean removes only entries it can prove are its own (symlinks, or
 #   directories containing a matching SKILL.md). It never follows links.
+#   For the Claude skills directory the proof is stricter: a link to our
+#   source, or a directory whose SKILL.md is byte-identical to the source.
 #
 #   Interactive by default: on a real terminal a bare ./setup.sh drives an
 #   arrow-key wizard - what to do (install or clean), which harnesses to
-#   configure (OpenCode and/or Copilot checkboxes; at least one), how to
+#   configure (OpenCode, Copilot and/or Claude checkboxes; at least one), how to
 #   install skills (copy or link shortcut), and where (global or local
 #   scope). It then prints a summary and asks to proceed before changing
 #   anything. Pass any flag explicitly to skip its question; --yes answers
 #   everything with defaults (automation/CI). Prompts appear only on a real
 #   terminal; pipes and CI fall back to defaults silently.
 #
-#   Skills discovery is not intent mapping: OpenCode and VS Code Copilot both
-#   find ~/.agents/skills on their own, but neither forces the discipline of
-#   loading a matching skill before work starts. Both always-on files below
+#   Skills discovery is not intent mapping: OpenCode, VS Code Copilot and
+#   Claude Code find their own skills on their own, but none forces the discipline of
+#   loading a matching skill before work starts. All three always-on files below
 #   are always installed (they are required for skills to load properly):
 #       OpenCode  ~/.config/opencode/AGENTS.md          every session
 #       Copilot   ~/.copilot/copilot-instructions.md    every repository (Agent Host;
 #                                                       Local agent uses profile storage)
-#   Both are rendered per harness from setup/AGENTS.md plus
+#       Claude    ~/.claude/CLAUDE.md                   every project (user instructions)
+#   All three are rendered per harness from setup/AGENTS.md plus
 #   setup/fragments/<harness>/ (the same rendering local scope installs
 #   at a project root). A file that differs from the rendered rules is
 #   left alone unless it carries the managed marker; --clean removes
@@ -47,6 +53,7 @@
 #   ./setup.sh --scope local --mode link
 #   ./setup.sh --clean
 #   ./setup.sh --yes            # answer everything with defaults (CI-safe)
+#   ./setup.sh --skip-claude    # exclude Claude Code (defaults include it)
 
 set -euo pipefail
 
@@ -59,9 +66,11 @@ scope_explicit=0
 mode_explicit=0
 skip_opencode_rules=0
 skip_copilot_rules=0
+skip_claude_rules=0
+skip_claude_explicit=0
 
 usage() {
-    sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,56p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -74,6 +83,7 @@ while [[ $# -gt 0 ]]; do
             mode="$2"; mode_explicit=1; shift 2 ;;
         --clean) clean=1; shift ;;
         --yes|--no-prompt|--non-interactive) yes_all=1; shift ;;
+        --skip-claude) skip_claude_rules=1; skip_claude_explicit=1; shift ;;
         --interactive) interactive=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; usage; exit 2 ;;
@@ -117,6 +127,14 @@ skills_target_dir() {
     fi
 }
 
+claude_skills_target_dir() {
+    if [[ "$scope" == "global" ]]; then
+        printf '%s' "$HOME/.claude/skills"
+    else
+        printf '%s' "$local_target/.claude/skills"
+    fi
+}
+
 if [[ $quiet == "0" ]]; then
     tui_init
     if [[ $clean == "0" ]]; then
@@ -128,9 +146,14 @@ if [[ $quiet == "0" ]]; then
     if [[ $clean == "1" ]]; then harness_title="Which rules files apply?"; fi
     # Checkboxes, not a "Both" entry: neither on is refused by the widget, so
     # the old one-of-three menu becomes a bitstring of skips.
-    chosen="$(tui_multi "$harness_title" 11 "OpenCode" "Copilot")"
+    harness_default="111"
+    [[ $skip_claude_explicit == "1" ]] && harness_default="110"
+    chosen="$(tui_multi "$harness_title" "$harness_default" "OpenCode" "Copilot" "Claude")"
     [[ "${chosen:0:1}" == "1" ]] || skip_opencode_rules=1
     [[ "${chosen:1:1}" == "1" ]] || skip_copilot_rules=1
+    if [[ $skip_claude_explicit == "0" ]]; then
+        [[ "${chosen:2:1}" == "1" ]] || skip_claude_rules=1
+    fi
     if [[ $clean == "0" && $mode_explicit == "0" ]]; then
         choice="$(tui_menu "How should skill files be installed?" 0 "Copy (safe snapshot; re-run to refresh)" "Link shortcut (symlink; edits apply immediately)")"
         if [[ "$choice" == "1" ]]; then mode="link"; fi
@@ -153,9 +176,10 @@ if [[ $quiet == "0" ]]; then
     # Summary + confirm: the wizard is the only place that knows every answer,
     # so it is the last chance to catch a wrong scope before anything is written.
     target_dir="$(skills_target_dir)"
-    harness="OpenCode + Copilot"
-    [[ $skip_opencode_rules == "1" ]] && harness="Copilot"
-    [[ $skip_copilot_rules == "1" ]] && harness="OpenCode"
+    harness=""
+    [[ $skip_opencode_rules == "0" ]] && harness="OpenCode"
+    [[ $skip_copilot_rules == "0" ]] && harness="${harness:+$harness + }Copilot"
+    [[ $skip_claude_rules == "0" ]] && harness="${harness:+$harness + }Claude"
     action="Install"
     [[ $clean == "1" ]] && action="Clean"
     rules_targets=""; agents_targets=""
@@ -168,20 +192,30 @@ if [[ $quiet == "0" ]]; then
             rules_targets="${rules_targets:+$rules_targets, }$HOME/.copilot/copilot-instructions.md"
             agents_targets="${agents_targets:+$agents_targets, }$HOME/.copilot/agents"
         fi
+        if [[ $skip_claude_rules == "0" ]]; then
+            rules_targets="${rules_targets:+$rules_targets, }$HOME/.claude/CLAUDE.md"
+            agents_targets="${agents_targets:+$agents_targets, }$HOME/.claude/agents"
+        fi
     else
         rules_targets="$local_target/AGENTS.md"
         if [[ $skip_opencode_rules == "0" ]]; then agents_targets="$local_target/.opencode/agents"; fi
         if [[ $skip_copilot_rules == "0" ]]; then
             agents_targets="${agents_targets:+$agents_targets, }$local_target/.github/agents"
         fi
+        if [[ $skip_claude_rules == "0" ]]; then
+            rules_targets="${rules_targets:+$rules_targets, }$local_target/CLAUDE.md"
+            agents_targets="${agents_targets:+$agents_targets, }$local_target/.claude/agents"
+        fi
     fi
 
+    skills_display="$target_dir"
+    [[ $skip_claude_rules == "0" ]] && skills_display="$target_dir, $(claude_skills_target_dir)"
     tui_banner "Setup summary"
     printf '  action   %s\n' "$action" >&2
     printf '  harness  %s\n' "$harness" >&2
     printf '  mode     %s\n' "$mode" >&2
     printf '  scope    %s\n' "$scope" >&2
-    printf '  skills   %s\n' "$target_dir" >&2
+    printf '  skills   %s\n' "$skills_display" >&2
     printf '  rules    %s\n' "$rules_targets" >&2
     printf '  agents   %s\n' "$agents_targets" >&2
     if ! tui_confirm "Proceed?"; then
@@ -221,6 +255,32 @@ remove_managed() {
     fi
 }
 
+# Claude skills ownership: ~/.claude/skills is pre-existing user territory, so a
+# destination counts as ours only as a link to our source or a directory whose
+# SKILL.md is byte-identical to the source. Anything else is left untouched.
+claude_skill_ours() { # $1 = dst, $2 = src (skill dir without trailing slash)
+    local dst="$1" src="$2" src_abs target
+    [[ -e "$dst" || -L "$dst" ]] || return 0
+    if [[ -L "$dst" ]]; then
+        src_abs="$(cd "$src" && pwd)"
+        target="$(readlink "$dst")"
+        [[ "$target" == "$src_abs" ]]
+        return
+    fi
+    [[ -d "$dst" && -f "$dst/SKILL.md" && -f "$src/SKILL.md" ]] || return 1
+    cmp -s "$src/SKILL.md" "$dst/SKILL.md"
+}
+
+remove_managed_claude_skill() { # $1 = dst, $2 = src
+    local path="$1" src="$2"
+    [[ -e "$path" || -L "$path" ]] || return 0
+    if ! claude_skill_ours "$path" "$src"; then
+        echo "  kept     $path - exists and was not created by this script" >&2
+        return 0
+    fi
+    remove_managed "$path"
+}
+
 # Assemble one harness's rules file: the shared-core template with each
 # <!-- agent-hub:fragment:<name> --> placeholder line replaced by that
 # harness's fragment (<name>.md, complete section incl. heading). Returns
@@ -251,16 +311,17 @@ render_rules_file() { # $1 = harness, $2 = output path
     printf '%s\n' "$marker" >> "$out"
 }
 
-install_project_agents() { # $1 = target project dir
-    local dst="$1/AGENTS.md" tmp
+install_project_agents() { # $1 = target project dir, $2 = file (default AGENTS.md), $3 = harness (default opencode)
+    local dst="$1/${2:-AGENTS.md}" tmp fname="${2:-AGENTS.md}" harness="${3:-opencode}"
     if [[ ! -f "$template_agents" ]]; then
-        echo "  skipped  project AGENTS.md - template not found: $template_agents" >&2
+        echo "  skipped  project $fname - template not found: $template_agents" >&2
         return 0
     fi
-    # Phase 1 (design doc): the project file is the OpenCode rendering.
+    # Project AGENTS.md is the OpenCode rendering; CLAUDE.md (when Claude is
+    # selected) is the Claude rendering. Claude reads CLAUDE.md preferentially.
     tmp="$(mktemp)"
-    if ! render_rules_file 'opencode' "$tmp"; then
-        echo "  skipped  project AGENTS.md - could not render opencode rules" >&2
+    if ! render_rules_file "$harness" "$tmp"; then
+        echo "  skipped  project $fname - could not render $harness rules" >&2
         rm -f "$tmp"
         return 1
     fi
@@ -269,7 +330,7 @@ install_project_agents() { # $1 = target project dir
             cp "$tmp" "$dst"
             echo "  refreshed $dst"
         else
-            echo "  skipped  $dst - exists and differs from the rendered rules (merge by hand if you want the template version)" >&2
+            echo "  skipped  $dst - exists and differs from the rendered rules (merge the template version into it if you want it)" >&2
         fi
         rm -f "$tmp"
         return 0
@@ -279,11 +340,11 @@ install_project_agents() { # $1 = target project dir
     echo "  installed $dst"
 }
 
-remove_project_agents() { # $1 = target project dir
-    local dst="$1/AGENTS.md" tmp
+remove_project_agents() { # $1 = target project dir, $2 = file (default AGENTS.md), $3 = harness (default opencode)
+    local dst="$1/${2:-AGENTS.md}" tmp harness="${3:-opencode}"
     [[ -f "$dst" && -f "$template_agents" ]] || return 0
     tmp="$(mktemp)"
-    if ! render_rules_file 'opencode' "$tmp"; then
+    if ! render_rules_file "$harness" "$tmp"; then
         rm -f "$tmp"
         return 1
     fi
@@ -349,23 +410,76 @@ else
     echo "Restart any running agent session to pick them up."
 fi
 
+# Claude skills: same copy/link semantics as the shared target, strict ownership.
+install_claude_skills=0
+[[ $skip_claude_rules == "0" ]] && install_claude_skills=1
+if [[ $install_claude_skills == "1" ]]; then
+    claude_target_dir="$(claude_skills_target_dir)"
+    echo "Setup: Claude Code skills target=$claude_target_dir"
+    if [[ "$clean" != "1" ]]; then mkdir -p "$claude_target_dir"; fi
+    claude_count=0
+    for src in "$skills_dir"/*/; do
+        [[ -f "$src/SKILL.md" ]] || continue
+        name="$(basename "$src")"
+        dst="$claude_target_dir/$name"
+        src_clean="${src%/}"
+        if [[ "$clean" == "1" ]]; then
+            remove_managed_claude_skill "$dst" "$src_clean"
+            continue
+        fi
+        if [[ "$mode" == "link" && -L "$dst" && -f "$dst/SKILL.md" ]] && claude_skill_ours "$dst" "$src_clean"; then
+            echo "  linked   $name (already current)"
+            claude_count=$((claude_count + 1))
+            continue
+        fi
+        if ! claude_skill_ours "$dst" "$src_clean"; then
+            echo "  skipped  $dst - exists and was not created by this script (back it up and remove it first to replace it)" >&2
+            continue
+        fi
+        remove_managed "$dst"
+        if [[ "$mode" == "link" ]]; then
+            src_abs="$(cd "$src" && pwd)"
+            ln -s "$src_abs" "$dst"
+            echo "  linked   $name -> $src_abs"
+        else
+            mkdir -p "$dst"
+            cp -R "$src". "$dst"/
+            echo "  copied   $name"
+        fi
+        claude_count=$((claude_count + 1))
+    done
+    if [[ "$clean" == "1" ]]; then
+        rmdir "$claude_target_dir" 2>/dev/null || true
+        echo "Done: cleaned managed Claude Code skills from $claude_target_dir"
+    else
+        echo "Done: $claude_count skills installed to $claude_target_dir (Claude Code) ($mode)."
+    fi
+fi
+
 if [[ "$scope" == "local" ]]; then
-    if [[ "$clean" == "1" ]]; then remove_project_agents "$local_target"
-    else install_project_agents "$local_target"; fi
+    if [[ "$clean" == "1" ]]; then
+        remove_project_agents "$local_target"
+        [[ $skip_claude_rules == "0" ]] && remove_project_agents "$local_target" "CLAUDE.md" "claude"
+    else
+        install_project_agents "$local_target"
+        [[ $skip_claude_rules == "0" ]] && install_project_agents "$local_target" "CLAUDE.md" "claude"
+    fi
 fi
 
 # --- Always-on rules (always installed) --------------------------------------
 #
-# Skills discovery is not intent mapping: OpenCode and VS Code Copilot both
-# discover ~/.agents/skills on their own, but neither forces the discipline of
+# Skills discovery is not intent mapping: OpenCode and VS Code Copilot
+# discover ~/.agents/skills and Claude Code discovers ~/.claude/skills on
+# their own, but none forces the discipline of
 # loading a matching skill before work starts. Each harness has exactly one
 # always-on user-level file that can supply that nudge:
 #
 #   OpenCode  ~/.config/opencode/AGENTS.md          (combined into every session)
 #   Copilot   ~/.copilot/copilot-instructions.md    (Agent Host personal, every repository;
 #                                                    VS Code Local agent uses profile storage instead)
+#   Claude    ~/.claude/CLAUDE.md                   (user instructions, every project)
 #
-# Both files are installed by default. Each is rendered per harness from
+# All three files are installed by default. Each is rendered per harness from
 # setup/AGENTS.md (shared core + fragment placeholders) plus that harness's
 # setup/fragments/<harness>/ sections (the same rendering local scope
 # installs at a project root), so the full skill discipline - invoke-first rule, tool
@@ -427,13 +541,15 @@ remove_rules_file() { # $1 = destination path, $2 = harness
 
 install_opencode_rules=1
 install_copilot_rules=1
+install_claude_rules=1
 if [[ $skip_opencode_rules == "1" ]]; then install_opencode_rules=0; fi
 if [[ $skip_copilot_rules == "1" ]]; then install_copilot_rules=0; fi
-if [[ "$scope" != "global" ]]; then install_opencode_rules=0; install_copilot_rules=0; fi
+if [[ $skip_claude_rules == "1" ]]; then install_claude_rules=0; fi
+if [[ "$scope" != "global" ]]; then install_opencode_rules=0; install_copilot_rules=0; install_claude_rules=0; fi
 
-local_scope_note="Local scope: user-level rules files not touched (project AGENTS.md installed at the target instead)."
+local_scope_note="Local scope: user-level rules files not touched (project AGENTS.md/CLAUDE.md installed at the target instead)."
 
-if [[ $install_opencode_rules == "1" || $install_copilot_rules == "1" ]]; then
+if [[ $install_opencode_rules == "1" || $install_copilot_rules == "1" || $install_claude_rules == "1" ]]; then
     if [[ $clean == "1" ]]; then
         echo "Cleaning always-on rules files"
     else
@@ -443,6 +559,7 @@ if [[ $install_opencode_rules == "1" || $install_copilot_rules == "1" ]]; then
         tmp_check="$(mktemp)"
         if [[ $install_opencode_rules == "1" ]]; then render_rules_file 'opencode' "$tmp_check" || exit 1; fi
         if [[ $install_copilot_rules == "1" ]]; then render_rules_file 'copilot' "$tmp_check" || exit 1; fi
+        if [[ $install_claude_rules == "1" ]]; then render_rules_file 'claude' "$tmp_check" || exit 1; fi
         rm -f "$tmp_check"
     fi
     if [[ $install_opencode_rules == "1" ]]; then
@@ -453,27 +570,34 @@ if [[ $install_opencode_rules == "1" || $install_copilot_rules == "1" ]]; then
         if [[ $clean == "1" ]]; then remove_rules_file "$HOME/.copilot/copilot-instructions.md" 'copilot'
         else install_rules_file "$HOME/.copilot/copilot-instructions.md" 'copilot'; fi
     fi
+    if [[ $install_claude_rules == "1" ]]; then
+        if [[ $clean == "1" ]]; then remove_rules_file "$HOME/.claude/CLAUDE.md" 'claude'
+        else install_rules_file "$HOME/.claude/CLAUDE.md" 'claude'; fi
+    fi
 elif [[ "$scope" != "global" ]]; then
     echo "  $local_scope_note"
 fi
 
-# --- Agents (OpenCode + Copilot) ----------------------------------------------
+# --- Agents (OpenCode + Copilot + Claude) ---------------------------------------
 #
 # Canonical agents live in agents/<id>.md (OpenCode format: description +
 # mode: subagent + optional permissions). Each is installed per the harness
-# answer already given above (no new question): Both installs both copies,
-# OpenCode-only / Copilot-only install just theirs.
+# answer already given above (no new question).
 #
-#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim) and
-#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted).
-#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim) and
-#                 Copilot  <target>/.github/agents/<id>.agent.md (converted).
+#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim),
+#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted), and
+#                 Claude   ~/.claude/agents/<id>.md (converted).
+#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim),
+#                 Copilot  <target>/.github/agents/<id>.agent.md (converted), and
+#                 Claude   <target>/.claude/agents/<id>.md (converted).
 #
-# The Copilot copy keeps `description`, gains a `tools:` array (architect gets
-# read/search/edit since it drafts proposals; the read-only reviewers get
-# read/search - `search` covers both text and file search; `grep` is not a
-# Copilot tool alias), and drops the OpenCode-only `mode`/`permissions` keys;
-# the body is unchanged.
+# The Copilot copy keeps `description` and gains a `tools:` array (architect
+# gets read/search/edit since it drafts proposals; the read-only reviewers
+# get read/search - `search` covers both text and file search; `grep` is not
+# a Copilot tool alias). The Claude copy keeps the slug `name` and
+# `description`, gains a `tools:` list (architect gets Edit/Write; reviewers
+# get Read/Grep/Glob/Bash plus `disallowedTools: Edit, Write`). Both drop
+# the OpenCode-only `mode`/`permissions` keys; the body is unchanged.
 #
 # Installed file copies carry the managed marker (<!-- agent-hub:managed -->)
 # as an HTML comment line right after the frontmatter, so refresh and --clean
@@ -487,15 +611,19 @@ agents_dir="$repo_root/agents"
 
 install_opencode_agents=1
 install_copilot_agents=1
+install_claude_agents=1
 if [[ $skip_opencode_rules == "1" ]]; then install_opencode_agents=0; fi
 if [[ $skip_copilot_rules == "1" ]]; then install_copilot_agents=0; fi
+if [[ $skip_claude_rules == "1" ]]; then install_claude_agents=0; fi
 
 if [[ "$scope" == "global" ]]; then
     opencode_agents_dir="$HOME/.config/opencode/agents"
     copilot_agents_dir="$HOME/.copilot/agents"
+    claude_agents_dir="$HOME/.claude/agents"
 else
     opencode_agents_dir="$local_target/.opencode/agents"
     copilot_agents_dir="$local_target/.github/agents"
+    claude_agents_dir="$local_target/.claude/agents"
 fi
 
 agent_tools_for() { # $1 = agent id -> Copilot tools array for the converted copy
@@ -503,6 +631,14 @@ agent_tools_for() { # $1 = agent id -> Copilot tools array for the converted cop
         echo "['read', 'search', 'edit']"
     else
         echo "['read', 'search']"
+    fi
+}
+
+agent_tools_for_claude() { # $1 = agent id -> Claude tools list for the converted copy
+    if [[ "$1" == "architect" ]]; then
+        echo "Read, Grep, Glob, Edit, Write"
+    else
+        echo "Read, Grep, Glob, Bash"
     fi
 }
 
@@ -514,7 +650,7 @@ agent_body() { # $1 = src file -> everything after the closing --- frontmatter l
     # Only the leading frontmatter counts: a body line of exactly --- (e.g. a
     # Markdown rule) must be kept. Files without leading frontmatter pass
     # through unchanged.
-    awk 'NR==1 { if ($0 != "---") { nofm=1 } } nofm { print; next } NR==1 { next } c<1 && $0=="---" { c++; next } 1' "$1"
+    awk 'NR==1 { if ($0 != "---") { nofm=1 } else { infm=1; next } } nofm { print; next } infm && $0=="---" { infm=0; next } infm { next } { print }' "$1"
 }
 
 is_managed_agent() { # $1 = path -> true when the path is a symlink or a marked file
@@ -569,8 +705,40 @@ write_copilot_agent() { # $1 = src, $2 = dst (always a converted file copy)
     echo "  installed $dst"
 }
 
+write_claude_agent() { # $1 = src, $2 = dst (always a converted file copy)
+    local src="$1" dst="$2" id desc tools
+    id="$(basename "$src" .md)"
+    mkdir -p "$(dirname "$dst")"
+    if [[ -d "$dst" && ! -L "$dst" ]]; then
+        echo "  skipped  $dst - exists but is not a managed agent file" >&2
+        return 0
+    fi
+    if [[ -f "$dst" && ! -L "$dst" ]] && ! grep -qF "$marker" "$dst"; then
+        echo "  skipped  $dst - exists and was not created by this script (back it up and remove it first to replace it)" >&2
+        return 0
+    fi
+    if [[ -L "$dst" ]]; then rm "$dst"; fi
+    desc="$(agent_description "$src")"
+    if [[ -z "$desc" ]]; then
+        echo "error: agent has no description frontmatter: $src" >&2
+        exit 1
+    fi
+    tools="$(agent_tools_for_claude "$id")"
+    {
+        printf -- '---\n'
+        printf 'name: %s\n' "$id"
+        printf 'description: %s\n' "$desc"
+        printf 'tools: %s\n' "$tools"
+        if [[ "$id" != "architect" ]]; then printf 'disallowedTools: Edit, Write\n'; fi
+        printf -- '---\n'
+        printf '%s\n' "$marker"
+        agent_body "$src"
+    } > "$dst"
+    echo "  installed $dst"
+}
+
 agent_count=0
-if [[ $install_opencode_agents == "1" || $install_copilot_agents == "1" ]]; then
+if [[ $install_opencode_agents == "1" || $install_copilot_agents == "1" || $install_claude_agents == "1" ]]; then
     [[ -d "$agents_dir" ]] || { echo "error: agents directory not found: $agents_dir" >&2; exit 1; }
     if [[ "$clean" == "1" ]]; then
         echo "Cleaning managed agents"
@@ -618,10 +786,20 @@ if [[ $install_opencode_agents == "1" || $install_copilot_agents == "1" ]]; then
                 if is_managed_agent "$dst"; then agent_count=$((agent_count + 1)); fi
             fi
         fi
+        if [[ $install_claude_agents == "1" ]]; then
+            dst="$claude_agents_dir/$id.md"
+            if [[ "$clean" == "1" ]]; then
+                remove_managed "$dst"
+            else
+                write_claude_agent "$src" "$dst"
+                if is_managed_agent "$dst"; then agent_count=$((agent_count + 1)); fi
+            fi
+        fi
     done
     if [[ "$clean" == "1" ]]; then
         if [[ $install_opencode_agents == "1" ]]; then rmdir "$opencode_agents_dir" 2>/dev/null || true; fi
         if [[ $install_copilot_agents == "1" ]]; then rmdir "$copilot_agents_dir" 2>/dev/null || true; fi
+        if [[ $install_claude_agents == "1" ]]; then rmdir "$claude_agents_dir" 2>/dev/null || true; fi
         echo "Done: cleaned managed agents"
     else
         echo "Done: $agent_count agent files installed ($mode)."

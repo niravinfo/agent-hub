@@ -6,7 +6,9 @@
 .DESCRIPTION
     Populates a skills discovery location from ./skills. OpenCode and
     VS Code Copilot both auto-discover ~/.agents/skills and .agents/skills,
-    so either scope works with zero configuration.
+    so either scope works with zero configuration. Claude Code does not
+    discover that shared directory, so Claude-selected runs also install
+    skills into ~/.claude/skills (global) or <project>/.claude/skills (local).
 
     Default scope is global (~/.agents/skills): the skills become available
     in every project for the current user. Use -Scope local to install into
@@ -21,7 +23,7 @@
 
     Interactive by default: on a real console a bare ./setup.ps1 drives an
     arrow-key wizard - what to do (install or clean), which harnesses to
-    configure (OpenCode and/or Copilot checkboxes; at least one), how to
+    configure (OpenCode, Copilot and/or Claude checkboxes; at least one), how to
     install skills (copy or link), and where (global or local scope). It then
     prints a summary and asks to proceed before changing anything. Pass any
     flag explicitly to skip its question; -Yes answers everything with
@@ -31,7 +33,8 @@
     global (default) - ~/.agents/skills, all projects for this user
     local            - .agents/skills plus a rendered AGENTS.md copy inside one
                        project folder (you are asked for the path; this repo
-                       is the default). User-level rules files are skipped.
+                       is the default), plus a rendered CLAUDE.md when Claude
+                       is selected. User-level rules files are skipped.
 
 .PARAMETER Mode
     copy (default) - copy skill directories
@@ -46,13 +49,17 @@
     is attached (pass flags explicitly instead).
 
 .PARAMETER Yes
-    Answer every menu question with its default (both harnesses, copy,
+    Answer every menu question with its default (all harnesses, copy,
     global scope). For automation and CI. Alias: -NonInteractive.
 
     Rules files are rendered per harness from setup/AGENTS.md plus
     setup/fragments/<harness>/. A file that differs from the rendered
     rules is left alone (unless it carries the managed marker); -Clean
     removes only our copies.
+
+.PARAMETER SkipClaude
+    Skip Claude Code rules, skills, and agents. Non-interactive runs include
+    Claude by default, so pass this to opt out in automation.
 
 .EXAMPLE
     ./setup.ps1
@@ -78,7 +85,9 @@ param(
     [switch]$Interactive,
 
     [Alias('NonInteractive')]
-    [switch]$Yes
+    [switch]$Yes,
+
+    [switch]$SkipClaude
 )
 
 $ErrorActionPreference = 'Stop'
@@ -118,6 +127,7 @@ function Get-TargetDir {
 
 $skipOpenCodeRules = $false
 $skipCopilotRules = $false
+$skipClaudeRules = [bool]$SkipClaude
 if (-not $quiet) {
     Initialize-Tui
     try {
@@ -128,9 +138,10 @@ if (-not $quiet) {
         $harnessTitle = if ($Clean) { "Which rules files apply?" } else { "Which harness do you want to configure?" }
         # Checkboxes, not a 'Both' entry: the widget refuses an all-off answer,
         # so the old one-of-three menu becomes a pair of skip flags.
-        $chosen = Show-TuiMulti -Title $harnessTitle -Options @('OpenCode', 'Copilot') -Default @($true, $true)
+        $chosen = Show-TuiMulti -Title $harnessTitle -Options @('OpenCode', 'Copilot', 'Claude') -Default @($true, $true, (-not $SkipClaude))
         $skipOpenCodeRules = -not $chosen[0]
         $skipCopilotRules = -not $chosen[1]
+        if (-not $SkipClaude) { $skipClaudeRules = -not $chosen[2] }
         if (-not $Clean -and -not $PSBoundParameters.ContainsKey('Mode')) {
             $modeChoice = Show-TuiMenu -Title "How should skill files be installed?" -Options @('Copy (safe snapshot; re-run to refresh)', 'Link shortcut (junction; edits apply immediately)') -Default 0
             if ($modeChoice -eq 1) { $Mode = 'link' }
@@ -158,9 +169,11 @@ if (-not $quiet) {
         # answer, so it is the last chance to catch a wrong scope before
         # anything is written.
         $TargetDir = Get-TargetDir
-        $harness = 'OpenCode + Copilot'
-        if ($skipOpenCodeRules) { $harness = 'Copilot' }
-        if ($skipCopilotRules) { $harness = 'OpenCode' }
+        $harnessNames = @()
+        if (-not $skipOpenCodeRules) { $harnessNames += 'OpenCode' }
+        if (-not $skipCopilotRules) { $harnessNames += 'Copilot' }
+        if (-not $skipClaudeRules) { $harnessNames += 'Claude' }
+        $harness = $harnessNames -join ' + '
         $actionLabel = if ($Clean) { 'Clean' } else { 'Install' }
         $rulesTargets = @()
         $agentsTargets = @()
@@ -173,19 +186,32 @@ if (-not $quiet) {
                 $rulesTargets += Join-Path $HOME '.copilot\copilot-instructions.md'
                 $agentsTargets += Join-Path $HOME '.copilot\agents'
             }
+            if (-not $skipClaudeRules) {
+                $rulesTargets += Join-Path $HOME '.claude\CLAUDE.md'
+                $agentsTargets += Join-Path $HOME '.claude\agents'
+            }
         }
         else {
             $rulesTargets += Join-Path $LocalTarget 'AGENTS.md'
             if (-not $skipOpenCodeRules) { $agentsTargets += Join-Path $LocalTarget '.opencode\agents' }
             if (-not $skipCopilotRules) { $agentsTargets += Join-Path $LocalTarget '.github\agents' }
+            if (-not $skipClaudeRules) {
+                $rulesTargets += Join-Path $LocalTarget 'CLAUDE.md'
+                $agentsTargets += Join-Path $LocalTarget '.claude\agents'
+            }
         }
 
+        $skillsDisplay = $TargetDir
+        if (-not $skipClaudeRules) {
+            $claudeSkillsPreview = if ($Scope -eq 'global') { Join-Path $HOME '.claude\skills' } else { Join-Path $LocalTarget '.claude\skills' }
+            $skillsDisplay = "$TargetDir, $claudeSkillsPreview"
+        }
         Write-TuiBanner -Title "Setup summary"
         Write-Host ("  action   {0}" -f $actionLabel)
         Write-Host ("  harness  {0}" -f $harness)
         Write-Host ("  mode     {0}" -f $Mode)
         Write-Host ("  scope    {0}" -f $Scope)
-        Write-Host ("  skills   {0}" -f $TargetDir)
+        Write-Host ("  skills   {0}" -f $skillsDisplay)
         Write-Host ("  rules    {0}" -f ($rulesTargets -join ', '))
         Write-Host ("  agents   {0}" -f ($agentsTargets -join ', '))
         if (-not (Read-TuiConfirm -Question "Proceed?")) {
@@ -197,6 +223,7 @@ if (-not $quiet) {
 }
 
 $TargetDir = Get-TargetDir
+$ClaudeSkillsTargetDir = if ($Scope -eq 'global') { Join-Path $HOME '.claude\skills' } else { Join-Path $LocalTarget '.claude\skills' }
 $TemplateAgents = Join-Path $RepoRoot 'setup\AGENTS.md'
 $FragmentsDir = Join-Path $RepoRoot 'setup\fragments'
 
@@ -230,6 +257,39 @@ function Remove-ManagedEntry {
         $item.Delete()
         Write-Host "  removed  $Path"
     }
+}
+
+# Claude reads skills from ~/.claude/skills (global) or <project>/.claude/skills,
+# not the shared ~/.agents/skills. That directory is pre-existing user territory,
+# so a Claude skill destination counts as ours only when it is a link/junction
+# to our source, or a directory whose SKILL.md is byte-identical to the source.
+# Anything else is left untouched with a warning (install and -Clean alike).
+function Test-ClaudeSkillOurs {
+    param([string]$Dst, [string]$Src)
+    $item = Get-Item -LiteralPath $Dst -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return $true }
+    if (Test-IsLink $Dst) {
+        $targets = @($item.Target)
+        return ($targets -contains $Src)
+    }
+    if (-not $item.PSIsContainer) { return $false }
+    $dstSkill = Join-Path $Dst 'SKILL.md'
+    $srcSkill = Join-Path $Src 'SKILL.md'
+    if (-not (Test-Path -LiteralPath $dstSkill)) { return $false }
+    $dstText = Get-Content -LiteralPath $dstSkill -Raw -Encoding UTF8
+    $srcText = Get-Content -LiteralPath $srcSkill -Raw -Encoding UTF8
+    return ($dstText -ceq $srcText)
+}
+
+function Remove-ManagedClaudeSkill {
+    param([string]$Dst, [string]$Src)
+    $item = Get-Item -LiteralPath $Dst -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if (-not (Test-ClaudeSkillOurs $Dst $Src)) {
+        Write-Warning "kept $Dst - exists and was not created by this script"
+        return
+    }
+    Remove-ManagedEntry $Dst
 }
 
 if (-not (Test-Path -LiteralPath $SkillsDir)) {
@@ -303,18 +363,71 @@ else {
     }
 }
 
+# Claude skills: same copy/link semantics as the shared target above, but with
+# strict ownership (see Test-ClaudeSkillOurs) because ~/.claude/skills may
+# already hold the user's own skills.
+$installClaudeSkills = -not $skipClaudeRules
+if ($installClaudeSkills) {
+    Write-Host "Setup: Claude Code skills target=$ClaudeSkillsTargetDir"
+    if (-not $Clean) { New-Item -ItemType Directory -Path $ClaudeSkillsTargetDir -Force | Out-Null }
+    $claudeSkillCount = 0
+    foreach ($name in $skillNames) {
+        $src = Join-Path $SkillsDir $name
+        $dst = Join-Path $ClaudeSkillsTargetDir $name
+        if ($Clean) {
+            Remove-ManagedClaudeSkill $dst $src
+            continue
+        }
+        if ($Mode -eq 'link') {
+            $existing = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            if ($existing -and (Test-IsLink $dst) -and (Test-ClaudeSkillOurs $dst $src) -and (Test-Path -LiteralPath (Join-Path $dst 'SKILL.md'))) {
+                Write-Host "  linked   $name (already current)"
+                $claudeSkillCount++
+                continue
+            }
+        }
+        if (-not (Test-ClaudeSkillOurs $dst $src)) {
+            Write-Warning "skipped $dst - exists and was not created by this script (back it up and remove it first to replace it)"
+            continue
+        }
+        Remove-ManagedEntry $dst
+        if ($Mode -eq 'link') {
+            New-Item -ItemType Junction -Path $dst -Target $src | Out-Null
+            Write-Host "  linked   $name -> $src"
+        }
+        else {
+            Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
+            Write-Host "  copied   $name"
+        }
+        $claudeSkillCount++
+    }
+    if ($Clean) {
+        $claudeLeftover = @(Get-ChildItem -LiteralPath $ClaudeSkillsTargetDir -Force -ErrorAction SilentlyContinue)
+        if ($claudeLeftover.Count -eq 0) {
+            Remove-Item -LiteralPath $ClaudeSkillsTargetDir -Force -ErrorAction SilentlyContinue
+            Write-Host "Removed empty $ClaudeSkillsTargetDir"
+        }
+        Write-Host "Done: cleaned $($skillNames.Count) managed entries from $ClaudeSkillsTargetDir (Claude Code)"
+    }
+    else {
+        Write-Host "Done: $claudeSkillCount skills installed to $ClaudeSkillsTargetDir (Claude Code) ($Mode)."
+    }
+}
+
 # --- Always-on rules (always installed) -------------------------------------
 #
-# Skills discovery is not intent mapping: OpenCode and VS Code Copilot both
-# discover ~/.agents/skills on their own, but neither forces the discipline of
+# Skills discovery is not intent mapping: OpenCode and VS Code Copilot
+# discover ~/.agents/skills and Claude Code discovers ~/.claude/skills on
+# their own, but none forces the discipline of
 # loading a matching skill before work starts. Each harness has exactly one
 # always-on user-level file that can supply that nudge:
 #
 #   OpenCode  ~/.config/opencode/AGENTS.md          (combined into every session)
 #   Copilot   ~/.copilot/copilot-instructions.md    (Agent Host personal, every repository;
+#   Claude    ~/.claude/CLAUDE.md                   (user instructions, every project)
 #                                                    VS Code Local agent uses profile storage instead)
 #
-# Both files are installed by default. Each is rendered per harness from
+# All three files are installed by default. Each is rendered per harness from
 # setup/AGENTS.md (shared core + fragment placeholders) plus that harness's
 # setup/fragments/<harness>/ sections (the same rendering local scope
 # installs at a project root), so the full skill discipline - invoke-first rule, tool
@@ -411,14 +524,15 @@ function Remove-RulesTarget {
 }
 
 function Install-ProjectAgents {
-    param([string]$Target)
-    $dst = Join-Path $Target 'AGENTS.md'
+    param([string]$Target, [string]$FileName = 'AGENTS.md', [string]$Harness = 'opencode')
+    $dst = Join-Path $Target $FileName
     if (-not (Test-Path -LiteralPath $TemplateAgents)) {
-        Write-Warning "template not found: $TemplateAgents - skipping project AGENTS.md"
+        Write-Warning "template not found: $TemplateAgents - skipping project $FileName"
         return
     }
-    # Phase 1 (design doc): the project file is the OpenCode rendering.
-    $want = Get-RenderedRules 'opencode'
+    # The project AGENTS.md is the OpenCode rendering; CLAUDE.md (when Claude is
+    # selected) is the Claude rendering. Claude reads CLAUDE.md preferentially.
+    $want = Get-RenderedRules $Harness
     if (Test-Path -LiteralPath $dst) {
         $have = Get-Content -LiteralPath $dst -Raw -Encoding UTF8
         if ($have -ceq $want) {
@@ -426,7 +540,7 @@ function Install-ProjectAgents {
             Write-Host "  refreshed $dst"
         }
         else {
-            Write-Warning "skipped $dst - exists and differs from the rendered rules (merge by hand if you want the template version)"
+            Write-Warning "skipped $dst - exists and differs from the rendered rules (merge the template version into it if you want it)"
         }
         return
     }
@@ -435,12 +549,12 @@ function Install-ProjectAgents {
 }
 
 function Remove-ProjectAgents {
-    param([string]$Target)
-    $dst = Join-Path $Target 'AGENTS.md'
+    param([string]$Target, [string]$FileName = 'AGENTS.md', [string]$Harness = 'opencode')
+    $dst = Join-Path $Target $FileName
     if (-not (Test-Path -LiteralPath $dst)) { return }
     if (-not (Test-Path -LiteralPath $TemplateAgents)) { return }
     $have = Get-Content -LiteralPath $dst -Raw -Encoding UTF8
-    $want = Get-RenderedRules 'opencode'
+    $want = Get-RenderedRules $Harness
     if ($have -ceq $want) {
         Remove-Item -LiteralPath $dst -Force
         Write-Host "  removed  $dst"
@@ -454,16 +568,23 @@ function Remove-ProjectAgents {
 # so the Install/Remove-ProjectAgents calls must come after their definitions.
 # Same placement as setup.sh (define-before-use).
 if ($Scope -eq 'local') {
-    if ($Clean) { Remove-ProjectAgents -Target $LocalTarget }
-    else { Install-ProjectAgents -Target $LocalTarget }
+    if ($Clean) {
+        Remove-ProjectAgents -Target $LocalTarget
+        if (-not $skipClaudeRules) { Remove-ProjectAgents -Target $LocalTarget -FileName 'CLAUDE.md' -Harness 'claude' }
+    }
+    else {
+        Install-ProjectAgents -Target $LocalTarget
+        if (-not $skipClaudeRules) { Install-ProjectAgents -Target $LocalTarget -FileName 'CLAUDE.md' -Harness 'claude' }
+    }
 }
 
 $installOpenCodeRules = (-not $skipOpenCodeRules) -and ($Scope -eq 'global')
 $installCopilotRules = (-not $skipCopilotRules) -and ($Scope -eq 'global')
-$localScopeNote = "Local scope: user-level rules files not touched (project AGENTS.md installed at the target instead)."
+$installClaudeRules = (-not $skipClaudeRules) -and ($Scope -eq 'global')
+$localScopeNote = "Local scope: user-level rules files not touched (project AGENTS.md/CLAUDE.md installed at the target instead)."
 
 if ($Clean) {
-    if ($installOpenCodeRules -or $installCopilotRules) {
+    if ($installOpenCodeRules -or $installCopilotRules -or $installClaudeRules) {
         Write-Host "Cleaning always-on rules files"
     }
     elseif ($Scope -ne 'global') {
@@ -477,18 +598,23 @@ if ($Clean) {
         $target = Join-Path $HOME '.copilot/copilot-instructions.md'
         Remove-RulesTarget $target 'copilot'
     }
+    if ($installClaudeRules) {
+        $target = Join-Path $HOME '.claude\CLAUDE.md'
+        Remove-RulesTarget $target 'claude'
+    }
 }
 else {
-    if ($installOpenCodeRules -or $installCopilotRules) {
+    if ($installOpenCodeRules -or $installCopilotRules -or $installClaudeRules) {
         Write-Host "Installing always-on rules files"
     }
     elseif ($Scope -ne 'global') {
         Write-Host "  $localScopeNote"
     }
-    # Render both chosen harnesses before writing either rules file, so a
-    # missing fragment cannot leave the pair half-installed.
+    # Render all chosen harnesses before writing any rules file, so a
+    # missing fragment cannot leave the set half-installed.
     if ($installOpenCodeRules) { $null = Get-RenderedRules 'opencode' }
     if ($installCopilotRules) { $null = Get-RenderedRules 'copilot' }
+    if ($installClaudeRules) { $null = Get-RenderedRules 'claude' }
     if ($installOpenCodeRules) {
         $target = Join-Path $HOME '.config/opencode/AGENTS.md'
         Install-RulesTarget $target 'opencode'
@@ -497,25 +623,32 @@ else {
         $target = Join-Path $HOME '.copilot/copilot-instructions.md'
         Install-RulesTarget $target 'copilot'
     }
+    if ($installClaudeRules) {
+        $target = Join-Path $HOME '.claude\CLAUDE.md'
+        Install-RulesTarget $target 'claude'
+    }
 }
 
-# --- Agents (OpenCode + Copilot) ------------------------------------------------
+# --- Agents (OpenCode + Copilot + Claude) ---------------------------------------
 #
 # Canonical agents live in agents/<id>.md (OpenCode format: description +
 # mode: subagent + optional permissions). Each is installed per the harness
-# answer already given above (no new question): Both installs both copies,
-# OpenCode-only / Copilot-only install just theirs.
+# answer already given above (no new question).
 #
-#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim) and
-#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted).
-#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim) and
-#                 Copilot  <target>/.github/agents/<id>.agent.md (converted).
+#   Global scope: OpenCode ~/.config/opencode/agents/<id>.md (verbatim),
+#                 Copilot  ~/.copilot/agents/<id>.agent.md (converted), and
+#                 Claude   ~/.claude/agents/<id>.md (converted).
+#   Local scope:  OpenCode <target>/.opencode/agents/<id>.md (verbatim),
+#                 Copilot  <target>/.github/agents/<id>.agent.md (converted), and
+#                 Claude   <target>/.claude/agents/<id>.md (converted).
 #
-# The Copilot copy keeps `description`, gains a `tools:` array (architect gets
-# read/search/edit since it drafts proposals; the read-only reviewers get
-# read/search - `search` covers both text and file search; `grep` is not a
-# Copilot tool alias), and drops the OpenCode-only `mode`/`permissions` keys;
-# the body is unchanged.
+# The Copilot copy keeps `description` and gains a `tools:` array (architect
+# gets read/search/edit since it drafts proposals; the read-only reviewers
+# get read/search - `search` covers both text and file search; `grep` is not
+# a Copilot tool alias). The Claude copy keeps the slug `name` and
+# `description`, gains a `tools:` list (architect gets Edit/Write; reviewers
+# get Read/Grep/Glob/Bash plus `disallowedTools: Edit, Write`). Both drop
+# the OpenCode-only `mode`/`permissions` keys; the body is unchanged.
 #
 # Installed file copies carry the managed marker (<!-- agent-hub:managed -->)
 # as an HTML comment line right after the frontmatter, so refresh and -Clean
@@ -529,7 +662,7 @@ else {
 
 function Get-AgentDescription {
     param([string]$Path)
-    $m = Select-String -LiteralPath $Path -Pattern '^description:\s*(.+)' | Select-Object -First 1
+    $m = Select-String -LiteralPath $Path -Pattern '^description:\s*(.+)' -Encoding UTF8 | Select-Object -First 1
     if ($m) { return $m.Matches[0].Groups[1].Value.Trim() }
     return ''
 }
@@ -554,6 +687,12 @@ function Get-AgentTools {
     param([string]$Id)
     if ($Id -eq 'architect') { return "['read', 'search', 'edit']" }
     return "['read', 'search']"
+}
+
+function Get-ClaudeAgentTools {
+    param([string]$Id)
+    if ($Id -eq 'architect') { return 'Read, Grep, Glob, Edit, Write' }
+    return 'Read, Grep, Glob, Bash'
 }
 
 function Test-AgentDstReady {
@@ -625,7 +764,7 @@ function Install-OpenCodeAgentCopy {
         return $false
     }
     if (-not (Test-AgentDstReady $Dst)) { return $false }
-    $lines = @(Get-Content -LiteralPath $Src)
+    $lines = @(Get-Content -LiteralPath $Src -Encoding UTF8)
     $hasFm = ($lines.Count -gt 0 -and $lines[0] -eq '---')
     $out = New-Object System.Collections.Generic.List[string]
     if (-not $hasFm) {
@@ -661,7 +800,7 @@ function Install-CopilotAgentCopy {
         throw "agent has no description frontmatter: $Src"
     }
     $tools = Get-AgentTools $Id
-    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src))
+    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src -Encoding UTF8))
     $out = New-Object System.Collections.Generic.List[string]
     [void]$out.Add('---')
     [void]$out.Add("description: $desc")
@@ -674,20 +813,54 @@ function Install-CopilotAgentCopy {
     return $true
 }
 
+function Install-ClaudeAgentCopy {
+    param([string]$Src, [string]$Dst, [string]$Id)
+    $parent = Split-Path -Parent $Dst
+    if (-not (Test-Path -LiteralPath $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $Dst -PathType Container) {
+        Write-Warning "skipped $Dst - exists but is not a managed agent file"
+        return $false
+    }
+    if (-not (Test-AgentDstReady $Dst)) { return $false }
+    $desc = Get-AgentDescription $Src
+    if ([string]::IsNullOrWhiteSpace($desc)) {
+        throw "agent has no description frontmatter: $Src"
+    }
+    $tools = Get-ClaudeAgentTools $Id
+    $body = @(Get-AgentBodyLines @(Get-Content -LiteralPath $Src -Encoding UTF8))
+    $out = New-Object System.Collections.Generic.List[string]
+    [void]$out.Add('---')
+    [void]$out.Add("name: $Id")
+    [void]$out.Add("description: $desc")
+    [void]$out.Add("tools: $tools")
+    if ($Id -ne 'architect') { [void]$out.Add('disallowedTools: Edit, Write') }
+    [void]$out.Add('---')
+    [void]$out.Add($Marker)
+    foreach ($l in $body) { [void]$out.Add($l) }
+    [System.IO.File]::WriteAllText($Dst, (($out -join "`n") + "`n"))
+    Write-Host "  installed $Dst"
+    return $true
+}
+
 $AgentsDir = Join-Path $RepoRoot 'agents'
 $installOpenCodeAgents = -not $skipOpenCodeRules
 $installCopilotAgents = -not $skipCopilotRules
+$installClaudeAgents = -not $skipClaudeRules
 if ($Scope -eq 'global') {
     $openCodeAgentsDir = Join-Path $HOME '.config/opencode/agents'
     $copilotAgentsDir = Join-Path $HOME '.copilot/agents'
+    $claudeAgentsDir = Join-Path $HOME '.claude\agents'
 }
 else {
     $openCodeAgentsDir = Join-Path $LocalTarget '.opencode/agents'
     $copilotAgentsDir = Join-Path $LocalTarget '.github/agents'
+    $claudeAgentsDir = Join-Path $LocalTarget '.claude\agents'
 }
 
 $agentCount = 0
-if ($installOpenCodeAgents -or $installCopilotAgents) {
+if ($installOpenCodeAgents -or $installCopilotAgents -or $installClaudeAgents) {
     if (-not (Test-Path -LiteralPath $AgentsDir -PathType Container)) {
         throw "agents directory not found: $AgentsDir (run the script from inside the repo)"
     }
@@ -750,11 +923,21 @@ if ($installOpenCodeAgents -or $installCopilotAgents) {
                 if (Install-CopilotAgentCopy $f.FullName $dst $id) { $agentCount++ }
             }
         }
+        if ($installClaudeAgents) {
+            $dst = Join-Path $claudeAgentsDir "$id.md"
+            if ($Clean) {
+                Remove-ManagedAgentFile $dst
+            }
+            else {
+                if (Install-ClaudeAgentCopy $f.FullName $dst $id) { $agentCount++ }
+            }
+        }
     }
     if ($Clean) {
         $cleanDirs = @()
         if ($installOpenCodeAgents) { $cleanDirs += $openCodeAgentsDir }
         if ($installCopilotAgents) { $cleanDirs += $copilotAgentsDir }
+        if ($installClaudeAgents) { $cleanDirs += $claudeAgentsDir }
         foreach ($d in $cleanDirs) {
             if ((Test-Path -LiteralPath $d -PathType Container) -and @(Get-ChildItem -LiteralPath $d -Force).Count -eq 0) {
                 Remove-Item -LiteralPath $d -Force

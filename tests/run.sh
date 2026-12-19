@@ -196,7 +196,7 @@ test_lone_esc_does_not_hang() {
 }
 
 # OpenCode v2 requires server names under mcp.servers. The template is what
-# setup-mcp writes, so a v1-shaped template silently produces an ignored config.
+# users add from the template, so a v1-shaped template silently produces an ignored config.
 test_opencode_template_uses_v2_shape() {
     local file="$REPO_ROOT/mcp/opencode.jsonc"
     if [[ ! -f "$file" ]]; then
@@ -215,46 +215,15 @@ test_opencode_template_uses_v2_shape() {
 }
 
 # Copilot CLI reads .mcp.json for workspace config; .vscode/mcp.json is for
-# VS Code and is not read by the CLI. The project-level target must use the
-# former so the wizard's Copilot choice does what it says.
+# VS Code and is not read by the CLI. The Copilot section in mcp/README.md
+# must name .mcp.json as its project-level file.
 test_copilot_project_target_is_mcp_json() {
-    local script
-    script="$(cat "$REPO_ROOT/setup-mcp.sh")"
-    assert_contains "project-level Copilot writes .mcp.json" "$script" '.mcp.json'
-    case "$script" in
-        *'.vscode/mcp.json'*)
-            _fail "setup-mcp.sh still targets .vscode/mcp.json for Copilot"
-            return 1
-            ;;
-    esac
+    local section
+    section="$(awk '/^### GitHub Copilot$/ { capture=1 } /^### Claude Code$/ { capture=0 } capture' "$REPO_ROOT/mcp/README.md")"
+    [[ -n "$section" ]] || { _fail "mcp/README.md is missing the Copilot section"; return 1; }
+    assert_contains "project-level Copilot file is .mcp.json" "$section" '.mcp.json` in the project root' || return 1
+    grep -qF '~/.claude.json' "$REPO_ROOT/mcp/README.md" || { _fail "mcp/README.md is missing the Claude section"; return 1; }
     return 0
-}
-
-# The wizard and the template must agree. Run the non-interactive path against
-# a throwaway HOME and check the file OpenCode actually reads.
-test_mcp_installer_writes_opencode_v2() {
-    command -v python3 >/dev/null 2>&1 || return 2
-    local home="$TMP_ROOT/home-mcp" project="$TMP_ROOT/project-mcp" out file
-    mkdir -p "$home" "$project"
-    if ! out="$( cd "$project" && HOME="$home" bash "$REPO_ROOT/setup-mcp.sh" --defaults 2>&1 )"; then
-        _fail "setup-mcp.sh failed: $(snippet "$out")"
-        return 1
-    fi
-    file="$home/.config/opencode/opencode.json"
-    if [[ ! -f "$file" ]]; then
-        _fail "setup-mcp.sh did not write the OpenCode user config"
-        return 1
-    fi
-    if ! awk '
-        /"mcp"[[:space:]]*:/ { in_mcp = 1 }
-        in_mcp && /"servers"[[:space:]]*:/ { in_servers = 1 }
-        in_servers && /"context7"[[:space:]]*:/ { found = 1 }
-        END { exit found ? 0 : 1 }
-    ' "$file"; then
-        _fail "installed OpenCode config is not v2-shaped"
-        return 1
-    fi
-    assert_contains "install output reports context7" "$out" "context7"
 }
 
 # The rules template has per-harness fragments: the OpenCode destination must
